@@ -1,6 +1,7 @@
 package wal
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,6 +20,10 @@ func NewWAL(filename string) *WAL {
 }
 
 func (w *WAL) Append(record string) error {
+	if strings.TrimSpace(record) == "" {
+		return fmt.Errorf("WAL record cannot be empty")
+	}
+	
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	

@@ -1,37 +1,62 @@
 package wal
 
-import "testing"
+import (
+	"path/filepath"
+	"testing"
+)
 
-func TestWAL(t *testing.T) {
-	w := NewWAL("data/test.log")
-	err := w.Append("PUT name John")
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = w.Append("PUT age 30")
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = w.Append("DELETE name")
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = w.Append("")
-	if err != nil {
-		t.Fatal(err)
+func TestAppendAndReplayWAL(t *testing.T) {
+	filename := filepath.Join(t.TempDir(), "wal.log")
+	w := NewWAL(filename)
+
+	recordsToAppend := []string{
+		"PUT name John",
+		"PUT age 30",
+		"DELETE name",
 	}
 
-	records, _ := w.Replay()
-	if len(records) != 3 {
-		t.Fatalf("expected 3 records, got %d", len(records))
+	for _, record := range recordsToAppend {
+		if err := w.Append(record); err != nil {
+			t.Fatalf("failed to append %q: %v", record, err)
+		}
 	}
-	if records[0] != "PUT name John" {
-		t.Fatalf("expected 'PUT name John', got %s", records[0])
+
+	records, err := w.Replay()
+	if err != nil {
+		t.Fatal(err)
 	}
-	if records[1] != "PUT age 30" {
-		t.Fatalf("expected 'PUT age 30', got %s", records[1])
+
+	if len(records) != len(recordsToAppend) {
+		t.Fatalf("expected %d records, got %d", len(recordsToAppend), len(records))
 	}
-	if records[2] != "DELETE name" {
-		t.Fatalf("expected 'DELETE name', got %s", records[2])
+
+	for i, expected := range recordsToAppend {
+		if records[i] != expected {
+			t.Fatalf("record %d: expected %q, got %q", i, expected, records[i])
+		}
+	}
+}
+
+func TestReplayMissingFile(t *testing.T) {
+	filename := filepath.Join(t.TempDir(), "missing.log")
+	w := NewWAL(filename)
+
+	records, err := w.Replay()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(records) != 0 {
+		t.Fatalf("expected 0 records, got %d", len(records))
+	}
+}
+
+func TestAppendEmptyRecord(t *testing.T) {
+	filename := filepath.Join(t.TempDir(), "wal.log")
+	w := NewWAL(filename)
+
+	err := w.Append("")
+	if err == nil {
+		t.Fatal("expected error for empty WAL record")
 	}
 }
