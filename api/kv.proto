@@ -1,6 +1,6 @@
 syntax = "proto3";
 
-package kv;
+package api;
 
 option go_package = "github.com/itxkarthik/arbiterdb/api";
 

@@ -305,7 +305,7 @@ var File_api_kv_proto protoreflect.FileDescriptor
 
 const file_api_kv_proto_rawDesc = "" +
 	"\n" +
-	"\fapi/kv.proto\x12\x02kv\"\x1e\n" +
+	"\fapi/kv.proto\x12\x03api\"\x1e\n" +
 	"\n" +
 	"GetRequest\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\";\n" +
@@ -321,11 +321,11 @@ const file_api_kv_proto_rawDesc = "" +
 	"\rDeleteRequest\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\"*\n" +
 	"\x0eDeleteResponse\x12\x18\n" +
-	"\asuccess\x18\x01 \x01(\bR\asuccess2\x8c\x01\n" +
-	"\tKVService\x12&\n" +
-	"\x03Get\x12\x0e.kv.GetRequest\x1a\x0f.kv.GetResponse\x12&\n" +
-	"\x03Put\x12\x0e.kv.PutRequest\x1a\x0f.kv.PutResponse\x12/\n" +
-	"\x06Delete\x12\x11.kv.DeleteRequest\x1a\x12.kv.DeleteResponseB%Z#github.com/itxkarthik/arbiterdb/apib\x06proto3"
+	"\asuccess\x18\x01 \x01(\bR\asuccess2\x92\x01\n" +
+	"\tKVService\x12(\n" +
+	"\x03Get\x12\x0f.api.GetRequest\x1a\x10.api.GetResponse\x12(\n" +
+	"\x03Put\x12\x0f.api.PutRequest\x1a\x10.api.PutResponse\x121\n" +
+	"\x06Delete\x12\x12.api.DeleteRequest\x1a\x13.api.DeleteResponseB%Z#github.com/itxkarthik/arbiterdb/apib\x06proto3"
 
 var (
 	file_api_kv_proto_rawDescOnce sync.Once
@@ -341,20 +341,20 @@ func file_api_kv_proto_rawDescGZIP() []byte {
 
 var file_api_kv_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
 var file_api_kv_proto_goTypes = []any{
-	(*GetRequest)(nil),     // 0: kv.GetRequest
-	(*GetResponse)(nil),    // 1: kv.GetResponse
-	(*PutRequest)(nil),     // 2: kv.PutRequest
-	(*PutResponse)(nil),    // 3: kv.PutResponse
-	(*DeleteRequest)(nil),  // 4: kv.DeleteRequest
-	(*DeleteResponse)(nil), // 5: kv.DeleteResponse
+	(*GetRequest)(nil),     // 0: api.GetRequest
+	(*GetResponse)(nil),    // 1: api.GetResponse
+	(*PutRequest)(nil),     // 2: api.PutRequest
+	(*PutResponse)(nil),    // 3: api.PutResponse
+	(*DeleteRequest)(nil),  // 4: api.DeleteRequest
+	(*DeleteResponse)(nil), // 5: api.DeleteResponse
 }
 var file_api_kv_proto_depIdxs = []int32{
-	0, // 0: kv.KVService.Get:input_type -> kv.GetRequest
-	2, // 1: kv.KVService.Put:input_type -> kv.PutRequest
-	4, // 2: kv.KVService.Delete:input_type -> kv.DeleteRequest
-	1, // 3: kv.KVService.Get:output_type -> kv.GetResponse
-	3, // 4: kv.KVService.Put:output_type -> kv.PutResponse
-	5, // 5: kv.KVService.Delete:output_type -> kv.DeleteResponse
+	0, // 0: api.KVService.Get:input_type -> api.GetRequest
+	2, // 1: api.KVService.Put:input_type -> api.PutRequest
+	4, // 2: api.KVService.Delete:input_type -> api.DeleteRequest
+	1, // 3: api.KVService.Get:output_type -> api.GetResponse
+	3, // 4: api.KVService.Put:output_type -> api.PutResponse
+	5, // 5: api.KVService.Delete:output_type -> api.DeleteResponse
 	3, // [3:6] is the sub-list for method output_type
 	0, // [0:3] is the sub-list for method input_type
 	0, // [0:0] is the sub-list for extension type_name

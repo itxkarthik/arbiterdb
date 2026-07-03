@@ -19,9 +19,9 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	KVService_Get_FullMethodName    = "/kv.KVService/Get"
-	KVService_Put_FullMethodName    = "/kv.KVService/Put"
-	KVService_Delete_FullMethodName = "/kv.KVService/Delete"
+	KVService_Get_FullMethodName    = "/api.KVService/Get"
+	KVService_Put_FullMethodName    = "/api.KVService/Put"
+	KVService_Delete_FullMethodName = "/api.KVService/Delete"
 )
 
 // KVServiceClient is the client API for KVService service.
@@ -176,7 +176,7 @@ func _KVService_Delete_Handler(srv interface{}, ctx context.Context, dec func(in
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
 var KVService_ServiceDesc = grpc.ServiceDesc{
-	ServiceName: "kv.KVService",
+	ServiceName: "api.KVService",
 	HandlerType: (*KVServiceServer)(nil),
 	Methods: []grpc.MethodDesc{
 		{
