@@ -24,6 +24,14 @@ func TestRecoverStore(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if _, err := firstServer.executeCommand("PUT y 20"); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := firstServer.executeCommand("DELETE y"); err != nil {
+		t.Fatal(err)
+	}
+
 	secondServer := &Server{
 		store: kv.NewStore(),
 		wal:   wal.NewWAL(filename),
@@ -49,5 +57,23 @@ func TestRecoverStore(t *testing.T) {
 
 	if value != "Lucy" {
 		t.Fatalf("expected %q, got %q", "Lucy", value)
+	}
+
+	value, ok = secondServer.store.Get("y")
+	if ok {
+		t.Fatal("expected y to be remaining deleted after recovery")
+	}
+
+	if value != "" {
+		t.Fatalf("expected %q, got %q", "", value)
+	}
+
+	records, err := secondServer.wal.Replay()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(records) != 4 {
+		t.Fatalf("expected 2 WAL records after recovery, got %d", len(records))
 	}
 }
