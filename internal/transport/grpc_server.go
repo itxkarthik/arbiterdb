@@ -2,6 +2,7 @@ package transport
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync"
 
@@ -112,4 +113,59 @@ func validateKey(key string) error {
 		)
 	}
 	return nil
+}
+
+func (s *GRPCServer) Recover() error {
+	records, err := s.wal.Replay()
+	if err != nil {
+		return  err
+	}
+
+	for _, record := range records {
+		if err := s.applyRecoveredRecord(record); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *GRPCServer) applyRecoveredRecord(record string) error {
+	parts := strings.SplitN(record, " ", 3)
+
+	if len(parts) == 0 || parts[0] == "" {
+		return nil
+	}
+
+	switch parts[0] {
+	case "PUT":
+		if len(parts) != 3 {
+			return fmt.Errorf("invalid WAL PUT record: %q", record)
+		}
+
+		key, value := parts[1], parts[2]
+
+		if err := validateKey(key); err != nil {
+			return fmt.Errorf("invalid WAL record %q: %w", record, err)
+		}
+
+		s.store.Put(key, value)
+		return nil
+
+	case "DELETE":
+		if len(parts) != 2 {
+			return fmt.Errorf("invalid WAL DELETE record %q", record)
+		}
+
+		key := parts[1]
+
+		if err := validateKey(key); err != nil {
+			return fmt.Errorf("invalid WAL record %q: %w", record, err)
+		}
+
+		s.store.Delete(key)
+		return nil
+
+	default:
+		return fmt.Errorf("unknown WAL record command: %q", parts[0])
+	}
 }
