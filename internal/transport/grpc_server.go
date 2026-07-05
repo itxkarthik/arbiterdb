@@ -49,7 +49,7 @@ func (s *GRPCServer) Put(_ context.Context, req *api.PutRequest) (*api.PutRespon
 
 	if err := s.wal.Append(record); err != nil {
 		return nil, status.Errorf(
-			codes.InvalidArgument,
+			codes.Internal,
 			"failed to append record to WAL: %v",
 			err,
 		)
@@ -65,10 +65,7 @@ func (s *GRPCServer) Get(_ context.Context, req *api.GetRequest) (*api.GetRespon
 	if err := validateKey(key); err != nil {
 		return nil, err
 	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
+	
 	value, exists := s.store.Get(key)
 
 	return &api.GetResponse{Value: value, Exists: exists}, nil
@@ -88,7 +85,7 @@ func (s *GRPCServer) Delete(_ context.Context, req *api.DeleteRequest) (*api.Del
 
 	if err := s.wal.Append(record); err != nil {
 		return nil, status.Errorf(
-			codes.InvalidArgument,
+			codes.Internal,
 			"failed to append record to WAL: %v",
 			err,
 		)
