@@ -1,40 +1,76 @@
 package main
 
 import (
-	"bufio"
+	"context"
 	"fmt"
 	"log"
-	"net"
 	"os"
 	"strings"
+	"time"
+
+	"github.com/itxkarthik/arbiterdb/internal/transport"
+	"google.golang.org/grpc/status"
 )
 
 func main() {
-	// go run cmd/client/main.go PUT x 10
-	args := os.Args[1:]
-	if err := validateCommand(args); err != nil {
+	if err := run(); err != nil {
 		log.Fatal(err)
 	}
+}
 
-	conn, err := net.Dial("tcp", "localhost:8080")
-	if err != nil {
-		log.Fatal("failed to connect to server: ", err)
-	}
-	defer conn.Close()
+func run() error {
+	// go run cmd/client/main.go PUT x 10
+	args := os.Args[1:]
 
-	command := strings.Join(args, " ") + "\n"
-	_, err = conn.Write([]byte(command))
-	if err != nil {
-		log.Fatal("failed to send command: ", err)
+	if err := validateCommand(args); err != nil {
+		return err
 	}
 
-	reader := bufio.NewReader(conn)
-
-	resp, err := reader.ReadString('\n')
+	client, err := transport.NewGRPCClient("localhost:8080")
 	if err != nil {
-		log.Fatal("failed to read response: ", err)
+		return err
 	}
-	fmt.Print(resp)
+	defer client.Close()
+
+	ctx, cancel := context.WithTimeout(
+		context.Background(),
+		3*time.Second,
+	)
+	defer cancel()
+
+	switch strings.ToUpper(args[0]) {
+	case "PUT":
+		success, err := client.Put(ctx, args[1], args[2])
+		if err != nil {
+			return formatRPCError(err)
+		}
+		if !success {
+			return fmt.Errorf("PUT operation failed")
+		}
+		fmt.Println("PUT operation succeeded")
+	case "GET":
+		value, exists, err := client.Get(ctx, args[1])
+		if err != nil {
+			return formatRPCError(err)
+		}
+		if !exists {
+			fmt.Println("NOT_FOUND")
+			return nil
+		}
+		fmt.Println("value:", value)
+	case "DELETE":
+		success, err := client.Delete(ctx, args[1])
+		if err != nil {
+			return formatRPCError(err)
+		}
+		if !success {
+			return fmt.Errorf("DELETE operation failed")
+		}
+		fmt.Println("DELETE operation succeeded")
+	default:
+		return fmt.Errorf("unknown command: %s", args[0])
+	}
+	return nil
 }
 
 func validateCommand(args []string) error {
@@ -59,4 +95,13 @@ func validateCommand(args []string) error {
 		return fmt.Errorf("unknown command: %s", args[0])
 	}
 	return nil
+}
+
+func formatRPCError(err error) error {
+	grpcStatus, ok := status.FromError(err)
+	if !ok {
+		return err
+	}
+
+	return fmt.Errorf("RPC failed: %s: %s", grpcStatus.Code(), grpcStatus.Message())
 }

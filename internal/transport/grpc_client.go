@@ -39,7 +39,7 @@ func (c *GRPCClient) Put(ctx context.Context, key string, value string) (bool, e
 		Value: value,
 	})
 	if err != nil {
-		return false, fmt.Errorf("failed to put: %w", err)
+		return false, err
 	}
 	return resp.GetSuccess(), nil
 }
@@ -49,7 +49,7 @@ func (c *GRPCClient) Get(ctx context.Context, key string) (string, bool, error) 
 		Key: key,
 	})
 	if err != nil {
-		return "", false, fmt.Errorf("failed to get: %w", err)
+		return "", false, err
 	}
 	return resp.GetValue(), resp.GetExists(), nil
 }
@@ -59,7 +59,7 @@ func (c *GRPCClient) Delete(ctx context.Context, key string) (bool, error) {
 		Key: key,
 	})
 	if err != nil {
-		return false, fmt.Errorf("failed to delete: %w", err)
+		return false, err
 	}
 	return resp.GetSuccess(), nil
 }
