@@ -1,0 +1,73 @@
+package raft
+
+import "fmt"
+
+type State uint8
+
+const (
+	StateFollower State = iota
+	StateCandidate
+	StateLeader
+)
+
+func (s State) String() string {
+	switch s {
+	case StateFollower:
+		return "follower"
+	case StateCandidate:
+		return "candidate"
+	case StateLeader:
+		return "leader"
+	default:
+		return "unknown"
+	}
+}
+
+type CommandType uint8
+
+const (
+	CommandUnkown CommandType = iota
+	CommandPut
+	CommandDelete
+)
+
+func (c CommandType) String() string {
+	switch c {
+	case CommandPut:
+		return "PUT"
+	case CommandDelete:
+		return "DELETE"
+	default:
+		return "UNKNOWN"
+	}
+}
+
+type Command struct {
+	Type  CommandType
+	Key   string
+	Value string
+}
+
+func (c Command) Validate() error {
+	if c.Key == "" {
+		return fmt.Errorf("key is required")
+	}
+
+	switch c.Type {
+	case CommandPut:
+		return nil
+	case CommandDelete:
+		if c.Value != "" {
+			return fmt.Errorf("value is not allowed for DELETE command")
+		}
+		return nil
+	default:
+		return fmt.Errorf("unknown command type %d", c.Type)
+	}
+}
+
+type LogEntry struct {
+	Index   uint64
+	Term    uint64
+	Command Command
+}
