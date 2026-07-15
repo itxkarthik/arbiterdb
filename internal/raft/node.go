@@ -15,16 +15,29 @@ type Node struct {
 	log         []LogEntry
 	commitIndex uint64
 	lastApplied uint64
+
+	electionResetCh   chan struct{}
+	electionTimeoutFn electionTimeoutFunc
 }
 
 func NewNode(id string, peers []string) *Node {
+	return newNodeWithElectionTimeout(id, peers, randomElectionTimeout)
+}
+
+func newNodeWithElectionTimeout(id string, peers []string, timeoutFn electionTimeoutFunc) *Node {
 	peerCopy := append([]string(nil), peers...)
 
+	if timeoutFn == nil {
+		timeoutFn = randomElectionTimeout
+	}
+
 	return &Node{
-		id:    id,
-		peers: peerCopy,
-		state: StateFollower,
-		log:   make([]LogEntry, 0),
+		id:                id,
+		peers:             peerCopy,
+		state:             StateFollower,
+		log:               make([]LogEntry, 0),
+		electionResetCh:   make(chan struct{}, 1),
+		electionTimeoutFn: timeoutFn,
 	}
 }
 
