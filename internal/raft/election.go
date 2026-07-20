@@ -1,14 +1,23 @@
 package raft
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"time"
 )
 
 var (
-	ErrStaleTerm = errors.New("stale term")
+	ErrStaleTerm              = errors.New("stale term")
 	ErrInvalidStateTransition = errors.New("invalid Raft state transition")
 )
+
+const voteRequestTimeout = 100 * time.Millisecond
+
+type voteResult struct {
+	response RequestVoteResponse
+	err      error
+}
 
 func (n *Node) startElection() (uint64, error) {
 	n.mu.Lock()
@@ -27,7 +36,7 @@ func (n *Node) startElectionLocked() (uint64, error) {
 	n.currentTerm++
 	n.state = StateCandidate
 	n.votedFor = n.id
-	
+
 	return n.currentTerm, nil
 }
 
@@ -49,7 +58,6 @@ func (n *Node) becomeLeaderLocked() error {
 	n.state = StateLeader
 	return nil
 }
-
 
 func (n *Node) becomeFollower(term uint64) error {
 	n.mu.Lock()
@@ -73,4 +81,96 @@ func (n *Node) becomeFollowerLocked(term uint64) error {
 	}
 	n.state = StateFollower
 	return nil
+}
+
+func (n *Node) runElection(ctx context.Context) {
+	n.mu.Lock()
+
+	term, err := n.startElectionLocked()
+	if err != nil {
+		n.mu.Unlock()
+		return
+	}
+
+	request := RequestVoteRequest{
+		Term:         term,
+		CandidateID:  n.id,
+		LastLogIndex: n.lastLogIndexLocked(),
+		LastLogTerm:  n.lastLogTermLocked(),
+	}
+
+	peers := append([]string(nil), n.peers...)
+	transport := n.voteTransport
+	majority := majorityFor(len(peers) + 1)
+
+	// A single-node cluster already has a majority from its own vote
+	if majority == 1 {
+		_ = n.becomeLeaderLocked()
+		n.mu.Unlock()
+		return
+	}
+
+	n.mu.Unlock()
+
+	// Without a transport, this node cannot contact peers to request votes
+	// It remains in the candidate state until the next election timeout
+	if transport == nil {
+		return
+	}
+
+	electionCtx, cancel := context.WithTimeout(ctx, voteRequestTimeout)
+	defer cancel()
+
+	results := make(chan voteResult, len(peers))
+
+	for _, peer := range peers {
+		go func(peer string) {
+			voteResp, err := transport.RequestVote(electionCtx, peer, request)
+			select {
+			case results <- voteResult{response: voteResp, err: err}:
+			case <-electionCtx.Done():
+				return
+			}
+		}(peer)
+	}
+
+	votes := 1
+	wonElection := false
+	remaining := len(peers)
+
+	for remaining > 0 {
+		select {
+		case <-electionCtx.Done():
+			return
+		case result := <-results:
+			remaining--
+			if result.err != nil {
+				continue
+			}
+
+			n.mu.Lock()
+
+			// Any higher term received from a peer cancels the election
+			if result.response.Term > n.currentTerm {
+				_ = n.becomeFollowerLocked(result.response.Term)
+				n.mu.Unlock()
+				return
+			}
+
+			// Count the vote if the response term matches the current term
+			if !wonElection && n.state == StateCandidate && n.currentTerm == term && result.response.Term == term && result.response.VoteGranted {
+				votes++
+				if votes >= majority {
+					if err := n.becomeLeaderLocked(); err == nil {
+						wonElection = true
+					}
+				}
+			}
+			n.mu.Unlock()
+		}
+	}
+}
+
+func majorityFor(clusterSize int) int {
+	return (clusterSize / 2) + 1
 }

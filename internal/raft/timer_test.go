@@ -71,7 +71,7 @@ func waitForCondition(t *testing.T, timeout time.Duration, condition func() bool
 func TestElectionTimerStartsElection(t *testing.T) {
 	node := newNodeWithElectionTimeout(
 		"node1",
-		nil,
+		[]string{"node2", "node3"},
 		func() time.Duration {
 			return 20 * time.Millisecond
 		},
@@ -106,7 +106,7 @@ func TestElectionTimerStartsElection(t *testing.T) {
 func TestElectionTimerStartsAnotherElection(t *testing.T) {
 	node := newNodeWithElectionTimeout(
 		"node1",
-		nil,
+		[]string{"node2", "node3"},
 		func() time.Duration {
 			return 20 * time.Millisecond
 		},
@@ -144,7 +144,7 @@ func TestResetElectionTimerDelaysElection(t *testing.T) {
 
 	node := newNodeWithElectionTimeout(
 		"node1",
-		nil,
+		[]string{"node2", "node3"},
 		func() time.Duration {
 			return timeout
 		},

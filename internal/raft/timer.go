@@ -57,21 +57,14 @@ func (n *Node) runElectionTimer(ctx context.Context) {
 			default:
 			}
 
-			n.handleElectionTimeout()
+			n.handleElectionTimeout(ctx)
 			resetTimer(timer, n.nextElectionTimeout())
 		}
 	}
 }
 
-func (n *Node) handleElectionTimeout() {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-
-	if n.state == StateLeader {
-		return
-	}
-
-	_, _ = n.startElectionLocked()
+func (n *Node) handleElectionTimeout(ctx context.Context) {
+	go n.runElection(ctx)
 }
 
 func resetTimer(timer *time.Timer, timeout time.Duration) {

@@ -18,6 +18,8 @@ type Node struct {
 
 	electionResetCh   chan struct{}
 	electionTimeoutFn electionTimeoutFunc
+
+	voteTransport VoteTransport
 }
 
 func NewNode(id string, peers []string) *Node {
@@ -39,6 +41,13 @@ func newNodeWithElectionTimeout(id string, peers []string, timeoutFn electionTim
 		electionResetCh:   make(chan struct{}, 1),
 		electionTimeoutFn: timeoutFn,
 	}
+}
+
+func NewNodeWithVoteTransport(id string, peers []string, transport VoteTransport) *Node {
+	node := NewNode(id, peers)
+	node.voteTransport = transport
+
+	return node
 }
 
 func (n *Node) ID() string {
