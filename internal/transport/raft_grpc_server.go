@@ -32,15 +32,15 @@ func (s *RaftGRPCServer) RequestVote(ctx context.Context, req *api.RequestVoteRe
 
 	response := s.node.HandleRequestVote(
 		raft.RequestVoteRequest{
-			Term: req.GetTerm(),
-			CandidateID: req.GetCandidateId(),
+			Term:         req.GetTerm(),
+			CandidateID:  req.GetCandidateId(),
 			LastLogIndex: req.GetLastLogIndex(),
-			LastLogTerm: req.GetLastLogTerm(),
+			LastLogTerm:  req.GetLastLogTerm(),
 		},
 	)
 
 	return &api.RequestVoteResponse{
-		Term: response.Term,
+		Term:        response.Term,
 		VoteGranted: response.VoteGranted,
 	}, nil
 }

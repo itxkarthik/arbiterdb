@@ -1,2 +1,119 @@
 package transport
 
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+
+	"github.com/itxkarthik/arbiterdb/api"
+	"github.com/itxkarthik/arbiterdb/internal/raft"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+)
+
+type GRPCVoteTransport struct {
+	mu sync.Mutex
+
+	conns   map[string]*grpc.ClientConn
+	clients map[string]api.RaftServiceClient
+
+	dialOptions []grpc.DialOption
+	closed      bool
+}
+
+func NewGRPCVoteTransport(options ...grpc.DialOption) *GRPCVoteTransport {
+	if len(options) == 0 {
+		options = []grpc.DialOption{
+			grpc.WithTransportCredentials(insecure.NewCredentials()),
+		}
+	}
+
+	return &GRPCVoteTransport{
+		conns:       make(map[string]*grpc.ClientConn),
+		clients:     make(map[string]api.RaftServiceClient),
+		dialOptions: append([]grpc.DialOption(nil), options...),
+	}
+}
+
+func (t *GRPCVoteTransport) RequestVote(ctx context.Context, peer string, req raft.RequestVoteRequest) (raft.RequestVoteResponse, error) {
+	client, err := t.clientFor(peer)
+	if err != nil {
+		return raft.RequestVoteResponse{}, err
+	}
+	resp, err := client.RequestVote(ctx, &api.RequestVoteRequest{
+		Term:         req.Term,
+		CandidateId:  req.CandidateID,
+		LastLogIndex: req.LastLogIndex,
+		LastLogTerm:  req.LastLogTerm,
+	})
+	if err != nil {
+		return raft.RequestVoteResponse{}, fmt.Errorf(
+			"request vote from peer %q: %w", peer, err,
+		)
+	}
+
+	return raft.RequestVoteResponse{
+		Term:        resp.GetTerm(),
+		VoteGranted: resp.GetVoteGranted(),
+	}, nil
+}
+
+func (t *GRPCVoteTransport) clientFor(peer string) (api.RaftServiceClient, error) {
+	if strings.TrimSpace(peer) == "" {
+		return nil, fmt.Errorf("peer address cannot be empty")
+	}
+
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	if t.closed {
+		return nil, fmt.Errorf("gRPC vote transport is closed")
+	}
+
+	if client, exists := t.clients[peer]; exists {
+		return client, nil
+	}
+
+	conn, err := grpc.NewClient(peer, t.dialOptions...)
+	if err != nil {
+		return nil, fmt.Errorf("failed to connect to peer %q: %w", peer, err)
+	}
+
+	client := api.NewRaftServiceClient(conn)
+	t.conns[peer] = conn
+	t.clients[peer] = client
+	return client, nil
+}
+
+func (t *GRPCVoteTransport) Close() error {
+	t.mu.Lock()
+
+	if t.closed {
+		t.mu.Unlock()
+		return nil
+	}
+
+	t.closed = true
+
+	conns := make([]*grpc.ClientConn, 0, len(t.conns))
+	for _, conn := range t.conns {
+		conns = append(conns, conn)
+	}
+	t.conns = nil
+	t.clients = nil
+
+	t.mu.Unlock()
+
+	var closeErrors []error
+
+	for _, conn := range conns {
+		if err := conn.Close(); err != nil {
+			closeErrors = append(closeErrors, err)
+		}
+	}
+	return errors.Join(closeErrors...)
+}
+
+var _ raft.VoteTransport = (*GRPCVoteTransport)(nil)
