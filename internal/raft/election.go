@@ -36,6 +36,7 @@ func (n *Node) startElectionLocked() (uint64, error) {
 	n.currentTerm++
 	n.state = StateCandidate
 	n.votedFor = n.id
+	n.leaderID = ""
 
 	return n.currentTerm, nil
 }
@@ -56,6 +57,8 @@ func (n *Node) becomeLeaderLocked() error {
 		)
 	}
 	n.state = StateLeader
+	n.leaderID = n.id
+	
 	return nil
 }
 
@@ -80,6 +83,7 @@ func (n *Node) becomeFollowerLocked(term uint64) error {
 		n.votedFor = ""
 	}
 	n.state = StateFollower
+	n.leaderID = ""
 	return nil
 }
 

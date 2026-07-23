@@ -7,6 +7,7 @@ type Node struct {
 
 	id    string
 	peers []string
+	leaderID string
 
 	state       State
 	currentTerm uint64
@@ -20,6 +21,7 @@ type Node struct {
 	electionTimeoutFn electionTimeoutFunc
 
 	voteTransport VoteTransport
+	appendEntriesTransport AppendEntriesTransport
 }
 
 func NewNode(id string, peers []string) *Node {
@@ -50,6 +52,12 @@ func NewNodeWithVoteTransport(id string, peers []string, transport VoteTransport
 	return node
 }
 
+func NewNodeWithRaftTransport(id string, peers []string, transport RaftTransport) *Node {
+	node := NewNodeWithVoteTransport(id, peers, transport)
+	node.appendEntriesTransport = transport
+	return node
+}
+
 func (n *Node) ID() string {
 	return n.id
 }
@@ -59,6 +67,13 @@ func (n *Node) Peers() []string {
 	defer n.mu.RUnlock()
 	return append([]string(nil), n.peers...)
 }
+
+func (n *Node) LeaderID() string {
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+	return n.leaderID
+}
+
 
 func (n *Node) State() State {
 	n.mu.RLock()

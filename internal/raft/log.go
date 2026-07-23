@@ -80,3 +80,33 @@ func (n *Node) validateProgressLocked() error {
 
 	return nil
 }
+
+func (n *Node) entryAtIndexLocked(index uint64) (LogEntry, bool) {
+	if index == 0 {
+		return LogEntry{}, false
+	}
+
+	if index > uint64(len(n.log)) {
+		return LogEntry{}, false
+	}
+
+	// TODO: snapshot entry index may not be 1
+	entry := n.log[index-1]
+
+	if entry.Index != index {
+		return LogEntry{}, false
+	}
+
+	return entry, true
+}
+
+func (n *Node) matchesPreviousLogLocked(index uint64, term uint64) bool {
+	if index == 0 {
+		return term == 0
+	}
+	entry, exists := n.entryAtIndexLocked(index)
+	if !exists {
+		return false
+	}
+	return entry.Term == term
+}
