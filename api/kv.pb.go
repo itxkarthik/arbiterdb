@@ -21,6 +21,55 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+type RaftCommandType int32
+
+const (
+	RaftCommandType_RAFT_COMMAND_UNKNOWN RaftCommandType = 0
+	RaftCommandType_RAFT_COMMAND_PUT     RaftCommandType = 1
+	RaftCommandType_RAFT_COMMAND_DELETE  RaftCommandType = 2
+)
+
+// Enum value maps for RaftCommandType.
+var (
+	RaftCommandType_name = map[int32]string{
+		0: "RAFT_COMMAND_UNKNOWN",
+		1: "RAFT_COMMAND_PUT",
+		2: "RAFT_COMMAND_DELETE",
+	}
+	RaftCommandType_value = map[string]int32{
+		"RAFT_COMMAND_UNKNOWN": 0,
+		"RAFT_COMMAND_PUT":     1,
+		"RAFT_COMMAND_DELETE":  2,
+	}
+)
+
+func (x RaftCommandType) Enum() *RaftCommandType {
+	p := new(RaftCommandType)
+	*p = x
+	return p
+}
+
+func (x RaftCommandType) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (RaftCommandType) Descriptor() protoreflect.EnumDescriptor {
+	return file_api_kv_proto_enumTypes[0].Descriptor()
+}
+
+func (RaftCommandType) Type() protoreflect.EnumType {
+	return &file_api_kv_proto_enumTypes[0]
+}
+
+func (x RaftCommandType) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use RaftCommandType.Descriptor instead.
+func (RaftCommandType) EnumDescriptor() ([]byte, []int) {
+	return file_api_kv_proto_rawDescGZIP(), []int{0}
+}
+
 type GetRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Key           string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
@@ -421,6 +470,218 @@ func (x *RequestVoteResponse) GetVoteGranted() bool {
 	return false
 }
 
+type RaftLogEntry struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Index         uint64                 `protobuf:"varint,1,opt,name=index,proto3" json:"index,omitempty"`
+	Term          uint64                 `protobuf:"varint,2,opt,name=term,proto3" json:"term,omitempty"`
+	CommandType   RaftCommandType        `protobuf:"varint,3,opt,name=command_type,json=commandType,proto3,enum=api.RaftCommandType" json:"command_type,omitempty"`
+	Key           string                 `protobuf:"bytes,4,opt,name=key,proto3" json:"key,omitempty"`
+	Value         string                 `protobuf:"bytes,5,opt,name=value,proto3" json:"value,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RaftLogEntry) Reset() {
+	*x = RaftLogEntry{}
+	mi := &file_api_kv_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RaftLogEntry) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RaftLogEntry) ProtoMessage() {}
+
+func (x *RaftLogEntry) ProtoReflect() protoreflect.Message {
+	mi := &file_api_kv_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RaftLogEntry.ProtoReflect.Descriptor instead.
+func (*RaftLogEntry) Descriptor() ([]byte, []int) {
+	return file_api_kv_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *RaftLogEntry) GetIndex() uint64 {
+	if x != nil {
+		return x.Index
+	}
+	return 0
+}
+
+func (x *RaftLogEntry) GetTerm() uint64 {
+	if x != nil {
+		return x.Term
+	}
+	return 0
+}
+
+func (x *RaftLogEntry) GetCommandType() RaftCommandType {
+	if x != nil {
+		return x.CommandType
+	}
+	return RaftCommandType_RAFT_COMMAND_UNKNOWN
+}
+
+func (x *RaftLogEntry) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *RaftLogEntry) GetValue() string {
+	if x != nil {
+		return x.Value
+	}
+	return ""
+}
+
+type AppendEntriesRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Term          uint64                 `protobuf:"varint,1,opt,name=term,proto3" json:"term,omitempty"`
+	LeaderId      string                 `protobuf:"bytes,2,opt,name=leader_id,json=leaderId,proto3" json:"leader_id,omitempty"`
+	PrevLogIndex  uint64                 `protobuf:"varint,3,opt,name=prev_log_index,json=prevLogIndex,proto3" json:"prev_log_index,omitempty"`
+	PrevLogTerm   uint64                 `protobuf:"varint,4,opt,name=prev_log_term,json=prevLogTerm,proto3" json:"prev_log_term,omitempty"`
+	Entries       []*RaftLogEntry        `protobuf:"bytes,5,rep,name=entries,proto3" json:"entries,omitempty"`
+	LeaderCommit  uint64                 `protobuf:"varint,6,opt,name=leader_commit,json=leaderCommit,proto3" json:"leader_commit,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AppendEntriesRequest) Reset() {
+	*x = AppendEntriesRequest{}
+	mi := &file_api_kv_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AppendEntriesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AppendEntriesRequest) ProtoMessage() {}
+
+func (x *AppendEntriesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_api_kv_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AppendEntriesRequest.ProtoReflect.Descriptor instead.
+func (*AppendEntriesRequest) Descriptor() ([]byte, []int) {
+	return file_api_kv_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *AppendEntriesRequest) GetTerm() uint64 {
+	if x != nil {
+		return x.Term
+	}
+	return 0
+}
+
+func (x *AppendEntriesRequest) GetLeaderId() string {
+	if x != nil {
+		return x.LeaderId
+	}
+	return ""
+}
+
+func (x *AppendEntriesRequest) GetPrevLogIndex() uint64 {
+	if x != nil {
+		return x.PrevLogIndex
+	}
+	return 0
+}
+
+func (x *AppendEntriesRequest) GetPrevLogTerm() uint64 {
+	if x != nil {
+		return x.PrevLogTerm
+	}
+	return 0
+}
+
+func (x *AppendEntriesRequest) GetEntries() []*RaftLogEntry {
+	if x != nil {
+		return x.Entries
+	}
+	return nil
+}
+
+func (x *AppendEntriesRequest) GetLeaderCommit() uint64 {
+	if x != nil {
+		return x.LeaderCommit
+	}
+	return 0
+}
+
+type AppendEntriesResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Term          uint64                 `protobuf:"varint,1,opt,name=term,proto3" json:"term,omitempty"`
+	Success       bool                   `protobuf:"varint,2,opt,name=success,proto3" json:"success,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AppendEntriesResponse) Reset() {
+	*x = AppendEntriesResponse{}
+	mi := &file_api_kv_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AppendEntriesResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AppendEntriesResponse) ProtoMessage() {}
+
+func (x *AppendEntriesResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_api_kv_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AppendEntriesResponse.ProtoReflect.Descriptor instead.
+func (*AppendEntriesResponse) Descriptor() ([]byte, []int) {
+	return file_api_kv_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *AppendEntriesResponse) GetTerm() uint64 {
+	if x != nil {
+		return x.Term
+	}
+	return 0
+}
+
+func (x *AppendEntriesResponse) GetSuccess() bool {
+	if x != nil {
+		return x.Success
+	}
+	return false
+}
+
 var File_api_kv_proto protoreflect.FileDescriptor
 
 const file_api_kv_proto_rawDesc = "" +
@@ -449,13 +710,34 @@ const file_api_kv_proto_rawDesc = "" +
 	"\rlast_log_term\x18\x04 \x01(\x04R\vlastLogTerm\"L\n" +
 	"\x13RequestVoteResponse\x12\x12\n" +
 	"\x04term\x18\x01 \x01(\x04R\x04term\x12!\n" +
-	"\fvote_granted\x18\x02 \x01(\bR\vvoteGranted2\x92\x01\n" +
+	"\fvote_granted\x18\x02 \x01(\bR\vvoteGranted\"\x99\x01\n" +
+	"\fRaftLogEntry\x12\x14\n" +
+	"\x05index\x18\x01 \x01(\x04R\x05index\x12\x12\n" +
+	"\x04term\x18\x02 \x01(\x04R\x04term\x127\n" +
+	"\fcommand_type\x18\x03 \x01(\x0e2\x14.api.RaftCommandTypeR\vcommandType\x12\x10\n" +
+	"\x03key\x18\x04 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x05 \x01(\tR\x05value\"\xe3\x01\n" +
+	"\x14AppendEntriesRequest\x12\x12\n" +
+	"\x04term\x18\x01 \x01(\x04R\x04term\x12\x1b\n" +
+	"\tleader_id\x18\x02 \x01(\tR\bleaderId\x12$\n" +
+	"\x0eprev_log_index\x18\x03 \x01(\x04R\fprevLogIndex\x12\"\n" +
+	"\rprev_log_term\x18\x04 \x01(\x04R\vprevLogTerm\x12+\n" +
+	"\aentries\x18\x05 \x03(\v2\x11.api.RaftLogEntryR\aentries\x12#\n" +
+	"\rleader_commit\x18\x06 \x01(\x04R\fleaderCommit\"E\n" +
+	"\x15AppendEntriesResponse\x12\x12\n" +
+	"\x04term\x18\x01 \x01(\x04R\x04term\x12\x18\n" +
+	"\asuccess\x18\x02 \x01(\bR\asuccess*Z\n" +
+	"\x0fRaftCommandType\x12\x18\n" +
+	"\x14RAFT_COMMAND_UNKNOWN\x10\x00\x12\x14\n" +
+	"\x10RAFT_COMMAND_PUT\x10\x01\x12\x17\n" +
+	"\x13RAFT_COMMAND_DELETE\x10\x022\x92\x01\n" +
 	"\tKVService\x12(\n" +
 	"\x03Get\x12\x0f.api.GetRequest\x1a\x10.api.GetResponse\x12(\n" +
 	"\x03Put\x12\x0f.api.PutRequest\x1a\x10.api.PutResponse\x121\n" +
-	"\x06Delete\x12\x12.api.DeleteRequest\x1a\x13.api.DeleteResponse2O\n" +
+	"\x06Delete\x12\x12.api.DeleteRequest\x1a\x13.api.DeleteResponse2\x97\x01\n" +
 	"\vRaftService\x12@\n" +
-	"\vRequestVote\x12\x17.api.RequestVoteRequest\x1a\x18.api.RequestVoteResponseB%Z#github.com/itxkarthik/arbiterdb/apib\x06proto3"
+	"\vRequestVote\x12\x17.api.RequestVoteRequest\x1a\x18.api.RequestVoteResponse\x12F\n" +
+	"\rAppendEntries\x12\x19.api.AppendEntriesRequest\x1a\x1a.api.AppendEntriesResponseB%Z#github.com/itxkarthik/arbiterdb/apib\x06proto3"
 
 var (
 	file_api_kv_proto_rawDescOnce sync.Once
@@ -469,31 +751,40 @@ func file_api_kv_proto_rawDescGZIP() []byte {
 	return file_api_kv_proto_rawDescData
 }
 
-var file_api_kv_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
+var file_api_kv_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
+var file_api_kv_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
 var file_api_kv_proto_goTypes = []any{
-	(*GetRequest)(nil),          // 0: api.GetRequest
-	(*GetResponse)(nil),         // 1: api.GetResponse
-	(*PutRequest)(nil),          // 2: api.PutRequest
-	(*PutResponse)(nil),         // 3: api.PutResponse
-	(*DeleteRequest)(nil),       // 4: api.DeleteRequest
-	(*DeleteResponse)(nil),      // 5: api.DeleteResponse
-	(*RequestVoteRequest)(nil),  // 6: api.RequestVoteRequest
-	(*RequestVoteResponse)(nil), // 7: api.RequestVoteResponse
+	(RaftCommandType)(0),          // 0: api.RaftCommandType
+	(*GetRequest)(nil),            // 1: api.GetRequest
+	(*GetResponse)(nil),           // 2: api.GetResponse
+	(*PutRequest)(nil),            // 3: api.PutRequest
+	(*PutResponse)(nil),           // 4: api.PutResponse
+	(*DeleteRequest)(nil),         // 5: api.DeleteRequest
+	(*DeleteResponse)(nil),        // 6: api.DeleteResponse
+	(*RequestVoteRequest)(nil),    // 7: api.RequestVoteRequest
+	(*RequestVoteResponse)(nil),   // 8: api.RequestVoteResponse
+	(*RaftLogEntry)(nil),          // 9: api.RaftLogEntry
+	(*AppendEntriesRequest)(nil),  // 10: api.AppendEntriesRequest
+	(*AppendEntriesResponse)(nil), // 11: api.AppendEntriesResponse
 }
 var file_api_kv_proto_depIdxs = []int32{
-	0, // 0: api.KVService.Get:input_type -> api.GetRequest
-	2, // 1: api.KVService.Put:input_type -> api.PutRequest
-	4, // 2: api.KVService.Delete:input_type -> api.DeleteRequest
-	6, // 3: api.RaftService.RequestVote:input_type -> api.RequestVoteRequest
-	1, // 4: api.KVService.Get:output_type -> api.GetResponse
-	3, // 5: api.KVService.Put:output_type -> api.PutResponse
-	5, // 6: api.KVService.Delete:output_type -> api.DeleteResponse
-	7, // 7: api.RaftService.RequestVote:output_type -> api.RequestVoteResponse
-	4, // [4:8] is the sub-list for method output_type
-	0, // [0:4] is the sub-list for method input_type
-	0, // [0:0] is the sub-list for extension type_name
-	0, // [0:0] is the sub-list for extension extendee
-	0, // [0:0] is the sub-list for field type_name
+	0,  // 0: api.RaftLogEntry.command_type:type_name -> api.RaftCommandType
+	9,  // 1: api.AppendEntriesRequest.entries:type_name -> api.RaftLogEntry
+	1,  // 2: api.KVService.Get:input_type -> api.GetRequest
+	3,  // 3: api.KVService.Put:input_type -> api.PutRequest
+	5,  // 4: api.KVService.Delete:input_type -> api.DeleteRequest
+	7,  // 5: api.RaftService.RequestVote:input_type -> api.RequestVoteRequest
+	10, // 6: api.RaftService.AppendEntries:input_type -> api.AppendEntriesRequest
+	2,  // 7: api.KVService.Get:output_type -> api.GetResponse
+	4,  // 8: api.KVService.Put:output_type -> api.PutResponse
+	6,  // 9: api.KVService.Delete:output_type -> api.DeleteResponse
+	8,  // 10: api.RaftService.RequestVote:output_type -> api.RequestVoteResponse
+	11, // 11: api.RaftService.AppendEntries:output_type -> api.AppendEntriesResponse
+	7,  // [7:12] is the sub-list for method output_type
+	2,  // [2:7] is the sub-list for method input_type
+	2,  // [2:2] is the sub-list for extension type_name
+	2,  // [2:2] is the sub-list for extension extendee
+	0,  // [0:2] is the sub-list for field type_name
 }
 
 func init() { file_api_kv_proto_init() }
@@ -506,13 +797,14 @@ func file_api_kv_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_api_kv_proto_rawDesc), len(file_api_kv_proto_rawDesc)),
-			NumEnums:      0,
-			NumMessages:   8,
+			NumEnums:      1,
+			NumMessages:   11,
 			NumExtensions: 0,
 			NumServices:   2,
 		},
 		GoTypes:           file_api_kv_proto_goTypes,
 		DependencyIndexes: file_api_kv_proto_depIdxs,
+		EnumInfos:         file_api_kv_proto_enumTypes,
 		MessageInfos:      file_api_kv_proto_msgTypes,
 	}.Build()
 	File_api_kv_proto = out.File

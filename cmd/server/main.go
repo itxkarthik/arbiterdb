@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"log"
 	"net"
 
@@ -16,6 +17,9 @@ func main() {
 	store := kv.NewStore()
 	walLog := wal.NewWAL("data/wal.log")
 
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
 	voteTransport := transport.NewGRPCVoteTransport()
 	defer voteTransport.Close()
 
@@ -23,7 +27,7 @@ func main() {
 	nodeID := "node1"
 	peerAddresses := []string{}
 
-	raftNode := raft.NewNodeWithVoteTransport(nodeID, peerAddresses, voteTransport)
+	raftNode := raft.NewNodeWithRaftTransport(nodeID, peerAddresses, voteTransport)
 
 	kvServer := transport.NewGRPCServer(store, walLog)
 	raftService := transport.NewRaftGRPCServer(raftNode)
@@ -43,6 +47,8 @@ func main() {
 	api.RegisterKVServiceServer(grpcServer, kvServer)
 	api.RegisterRaftServiceServer(grpcServer, raftService)
 
+	go raftNode.Run(ctx)
+	
 	log.Println("gRPC server is listening on port 8080")
 
 	if err := grpcServer.Serve(listener); err != nil {

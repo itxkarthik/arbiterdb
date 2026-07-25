@@ -116,4 +116,39 @@ func (t *GRPCVoteTransport) Close() error {
 	return errors.Join(closeErrors...)
 }
 
+func (t *GRPCVoteTransport) AppendEntries(ctx context.Context, peer string, req raft.AppendEntriesRequest) (raft.AppendEntriesResponse, error) {
+	client, err := t.clientFor(peer)
+	if err != nil {
+		return raft.AppendEntriesResponse{}, err
+	}
+	entries := make([]*api.RaftLogEntry, 0, len(req.Entries))
+
+	for _, entry := range req.Entries {
+		entries = append(entries, raftLogEntryToProto(entry))
+	}
+
+	resp, err := client.AppendEntries(
+		ctx,
+		&api.AppendEntriesRequest{
+			Term: req.Term,
+			LeaderId: req.LeaderID,
+			PrevLogIndex: req.PrevLogIndex,
+			PrevLogTerm: req.PrevLogTerm,
+			Entries: entries,
+			LeaderCommit: req.LeaderCommit,
+		},
+	)
+
+	if err != nil {
+		return raft.AppendEntriesResponse{}, fmt.Errorf("append entries to peer %q: %w", peer, err)
+	}
+
+	return raft.AppendEntriesResponse{
+		Term: resp.GetTerm(),
+		Success: resp.GetSuccess(),
+	}, nil
+}
+
 var _ raft.VoteTransport = (*GRPCVoteTransport)(nil)
+var _ raft.AppendEntriesTransport = (*GRPCVoteTransport)(nil)
+var _ raft.RaftTransport = (*GRPCVoteTransport)(nil)

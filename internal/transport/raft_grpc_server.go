@@ -45,4 +45,40 @@ func (s *RaftGRPCServer) RequestVote(ctx context.Context, req *api.RequestVoteRe
 	}, nil
 }
 
+func (s *RaftGRPCServer) AppendEntries(ctx context.Context, req *api.AppendEntriesRequest) (*api.AppendEntriesResponse, error) {
+	if req == nil {
+		return nil, status.Error(codes.InvalidArgument, "request cannot be nil")
+	}
+
+	if s.node == nil {
+		return nil, status.Error(codes.FailedPrecondition, "Raft is not configured")
+	}
+
+	entries := make([]raft.LogEntry, 0, len(req.GetEntries()))
+
+	for _, protoEntry := range req.GetEntries() {
+		entry, err := protoLogEntryToRaft(protoEntry)
+		if err != nil {
+			return nil, status.Errorf(codes.InvalidArgument, "invalid entry: %v", err)
+		}
+		entries = append(entries, entry)
+	}
+
+	response := s.node.HandleAppendEntries(
+		raft.AppendEntriesRequest{
+			Term:          req.GetTerm(),
+			LeaderID:      req.GetLeaderId(),
+			PrevLogIndex:  req.GetPrevLogIndex(),
+			PrevLogTerm:   req.GetPrevLogTerm(),
+			Entries:       entries,
+			LeaderCommit:   req.GetLeaderCommit(),
+		},
+	)
+
+	return &api.AppendEntriesResponse{
+		Term:        response.Term,
+		Success:     response.Success,
+	}, nil
+}
+
 var _ api.RaftServiceServer = (*RaftGRPCServer)(nil)

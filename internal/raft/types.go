@@ -26,7 +26,7 @@ func (s State) String() string {
 type CommandType uint8
 
 const (
-	CommandUnkown CommandType = iota
+	CommandUnknown CommandType = iota
 	CommandPut
 	CommandDelete
 )
