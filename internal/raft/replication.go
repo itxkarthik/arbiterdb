@@ -21,13 +21,13 @@ func (n *Node) replicateToAll(ctx context.Context) {
 	for _, peer := range peers {
 		peer := peer
 		wg.Go(func() {
-			n.replicateToPeers(ctx, peer)
+			n.replicateToPeer(ctx, peer)
 		})
 	}
 	wg.Wait()
 }
 
-func (n *Node) replicateToPeers(ctx context.Context, peer string) {
+func (n *Node) replicateToPeer(ctx context.Context, peer string) {
 	peerLock := n.replicationLockForPeer(peer)
 	if peerLock == nil {
 		return
@@ -121,7 +121,7 @@ func (n *Node) processAppendEntriesResponse(peer string, requestTerm uint64, req
 		if matchedIndex > n.matchIndex[peer] {
 			n.matchIndex[peer] = matchedIndex
 		}
-		n.nextIndex[peer] = matchedIndex + 1
+		n.nextIndex[peer] = n.matchIndex[peer] + 1
 		n.advanceCommitIndexLocked()
 
 		return true

@@ -32,39 +32,11 @@ func (n *Node) sendHeartbeats(ctx context.Context) {
 		return
 	}
 
-	request := AppendEntriesRequest{
-		Term: n.currentTerm,
-		LeaderID: n.id,
-		PrevLogIndex: n.lastLogIndexLocked(),
-		PrevLogTerm: n.lastLogTermLocked(),
-		Entries: nil,
-		LeaderCommit: n.commitIndex,
-	}
-
 	peers := append([]string(nil), n.peers...)
-	transport := n.appendEntriesTransport
 
 	n.mu.RUnlock()
 
 	for _, peer := range peers {
-		go n.sendHeartbeatToPeer(ctx, transport, peer, request)
-	}
-}
-
-func (n *Node) sendHeartbeatToPeer(ctx context.Context, transport AppendEntriesTransport, peer string, request AppendEntriesRequest) {
-	rpcCtx, cancel := context.WithTimeout(ctx, heartbeatRPCTimeout)
-	defer cancel()
-
-	response, err := transport.AppendEntries(rpcCtx, peer, request)
-	if err != nil {
-		return
-	}
-
-	n.mu.Lock()
-	defer n.mu.Unlock()
-
-	// Another node knows about a newer term 
-	if response.Term > n.currentTerm {
-		_ = n.becomeFollowerLocked(response.Term)
+		go n.replicateToPeer(ctx, peer)
 	}
 }
