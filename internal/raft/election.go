@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 )
 
@@ -38,6 +39,10 @@ func (n *Node) startElectionLocked() (uint64, error) {
 	n.votedFor = n.id
 	n.leaderID = ""
 
+	n.nextIndex = make(map[string]uint64)
+	n.matchIndex = make(map[string]uint64)
+	n.replicationLocks = make(map[string]*sync.Mutex)
+	
 	return n.currentTerm, nil
 }
 
@@ -58,6 +63,18 @@ func (n *Node) becomeLeaderLocked() error {
 	}
 	n.state = StateLeader
 	n.leaderID = n.id
+
+	lastLogIndex := n.lastLogIndexLocked()
+
+	n.nextIndex = make(map[string]uint64, len(n.peers))
+	n.matchIndex = make(map[string]uint64, len(n.peers))
+	n.replicationLocks = make(map[string]*sync.Mutex, len(n.peers))
+
+	for _, peer := range n.peers {
+		n.nextIndex[peer] = lastLogIndex + 1
+		n.matchIndex[peer] = 0
+		n.replicationLocks[peer] = &sync.Mutex{}
+	}
 	
 	return nil
 }
@@ -84,6 +101,11 @@ func (n *Node) becomeFollowerLocked(term uint64) error {
 	}
 	n.state = StateFollower
 	n.leaderID = ""
+
+	n.nextIndex = make(map[string]uint64)
+	n.matchIndex = make(map[string]uint64)
+	n.replicationLocks = make(map[string]*sync.Mutex)
+	
 	return nil
 }
 

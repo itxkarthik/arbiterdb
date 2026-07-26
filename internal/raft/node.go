@@ -22,6 +22,10 @@ type Node struct {
 
 	voteTransport VoteTransport
 	appendEntriesTransport AppendEntriesTransport
+
+	nextIndex      map[string]uint64
+	matchIndex     map[string]uint64
+	replicationLocks map[string]*sync.Mutex
 }
 
 func NewNode(id string, peers []string) *Node {
@@ -42,6 +46,9 @@ func newNodeWithElectionTimeout(id string, peers []string, timeoutFn electionTim
 		log:               make([]LogEntry, 0),
 		electionResetCh:   make(chan struct{}, 1),
 		electionTimeoutFn: timeoutFn,
+		nextIndex:         make(map[string]uint64),
+		matchIndex:        make(map[string]uint64),
+		replicationLocks:  make(map[string]*sync.Mutex),
 	}
 }
 

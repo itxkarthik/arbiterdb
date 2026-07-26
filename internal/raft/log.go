@@ -3,17 +3,18 @@ package raft
 import "fmt"
 
 func (n *Node) appendEntry(command Command) (LogEntry, error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+
+	return n.appendEntryLocked(command)
+}
+
+func (n *Node) appendEntryLocked(command Command) (LogEntry, error) {
 	if err := command.Validate(); err != nil {
 		return LogEntry{}, err
 	}
 
-	n.mu.Lock()
-	defer n.mu.Unlock()
-
-	nextIndex := uint64(1)
-	if len(n.log) > 0 {
-		nextIndex = n.log[len(n.log)-1].Index + 1
-	}
+	nextIndex := n.lastLogIndexLocked() + 1
 
 	entry := LogEntry{
 		Index:   nextIndex,
@@ -109,4 +110,34 @@ func (n *Node) matchesPreviousLogLocked(index uint64, term uint64) bool {
 		return false
 	}
 	return entry.Term == term
+}
+
+func (n *Node) termAtIndexLocked(index uint64) (uint64, bool) {
+	if index == 0 {
+		return 0, true
+	}
+
+	entry, exists := n.entryAtIndexLocked(index)
+	if !exists {
+		return 0, false
+	}
+	return entry.Term, true
+}
+
+func (n *Node) entriesFromIndexLocked(index uint64) ([]LogEntry, bool) {
+	lastLogIndex := n.lastLogIndexLocked()
+
+	if index == 0 || index > lastLogIndex+1 {
+		return nil, false
+	}
+
+	if index == lastLogIndex+1 {
+		return nil, true
+	}
+
+	start := int(index - 1)
+	entries := make([]LogEntry, len(n.log[start:]))
+	copy(entries, n.log[start:])
+
+	return entries, true
 }
