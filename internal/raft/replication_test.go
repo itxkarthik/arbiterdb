@@ -7,11 +7,28 @@ import (
 	"testing"
 )
 
+type noopStateMachine struct{}
+
 type appendEntriesTransportFunc func(
 	ctx context.Context,
 	peer string,
 	request AppendEntriesRequest,
 ) (AppendEntriesResponse, error)
+
+func (noopStateMachine) Apply(command Command) error {
+	return nil
+}
+
+func attachTestStateMachine(
+	t *testing.T,
+	node *Node,
+) {
+	t.Helper()
+
+	if err := node.SetStateMachine(noopStateMachine{}); err != nil {
+		t.Fatalf("failed to set state machine: %v", err)
+	}
+}
 
 func (f appendEntriesTransportFunc) AppendEntries(
 	ctx context.Context,
@@ -79,6 +96,8 @@ func TestSingleNodeProposalCommitsImmediately(
 ) {
 	node := NewNode("node1", nil)
 
+	attachTestStateMachine(t, node)
+
 	if _, err := node.startElection(); err != nil {
 		t.Fatal(err)
 	}
@@ -112,6 +131,12 @@ func TestSingleNodeProposalCommitsImmediately(
 			node.CommitIndex(),
 		)
 	}
+	if node.LastApplied() != 1 {
+			t.Fatalf(
+				"expected last applied index 1, got %d",
+				node.LastApplied(),
+			)
+		}
 }
 
 func TestProposalCommitsAfterMajorityReplication(
@@ -121,6 +146,8 @@ func TestProposalCommitsAfterMajorityReplication(
 		"node1",
 		[]string{"node2", "node3"},
 	)
+
+	attachTestStateMachine(t, node)
 
 	transport := appendEntriesTransportFunc(
 		func(
@@ -167,6 +194,14 @@ func TestProposalCommitsAfterMajorityReplication(
 			"expected commit index %d, got %d",
 			entry.Index,
 			node.CommitIndex(),
+		)
+	}
+
+	if node.LastApplied() != entry.Index {
+		t.Fatalf(
+			"expected last applied index %d, got %d",
+			entry.Index,
+			node.LastApplied(),
 		)
 	}
 

@@ -4,104 +4,235 @@ import (
 	"context"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/itxkarthik/arbiterdb/api"
 	"github.com/itxkarthik/arbiterdb/internal/kv"
+	"github.com/itxkarthik/arbiterdb/internal/raft"
+	"github.com/itxkarthik/arbiterdb/internal/statemachine"
 	"github.com/itxkarthik/arbiterdb/internal/wal"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
-func TestGRPCServerRecovery(t *testing.T) {
-	filename := filepath.Join(t.TempDir(), "wal.log")
+func newTestGRPCServer(
+	t *testing.T,
+) (*GRPCServer, *kv.Store, *raft.Node) {
+	t.Helper()
 
-	firstServer := NewGRPCServer(kv.NewStore(), wal.NewWAL(filename))
+	store := kv.NewStore()
 
-	ctx := context.Background()
-	
-	if _, err := firstServer.Put(ctx, &api.PutRequest{
-		Key: "x",
-		Value: "10",
-	}); err != nil {
+	walLog := wal.NewWAL(
+		filepath.Join(t.TempDir(), "test.wal"),
+	)
+
+	machine := statemachine.NewKVStateMachine(
+		store,
+		walLog,
+	)
+
+	node := raft.NewNodeWithRaftTransport(
+		"node1",
+		nil,
+		nil,
+	)
+
+	if err := node.SetStateMachine(machine); err != nil {
 		t.Fatal(err)
 	}
 
-	if _, err := firstServer.Put(ctx, &api.PutRequest{
-		Key: "name",
-		Value: "Lucy",
-	}); err != nil {
-		t.Fatal(err)
+	ctx, cancel := context.WithCancel(
+		context.Background(),
+	)
+
+	go node.Run(ctx)
+
+	t.Cleanup(cancel)
+
+	waitForLeader(t, node)
+
+	return NewGRPCServer(store, node), store, node
+}
+
+func waitForLeader(
+	t *testing.T,
+	node *raft.Node,
+) {
+	t.Helper()
+
+	deadline := time.Now().Add(time.Second)
+
+	for time.Now().Before(deadline) {
+		if node.State() == raft.StateLeader {
+			return
+		}
+
+		time.Sleep(5 * time.Millisecond)
 	}
 
-	if _, err := firstServer.Put(ctx, &api.PutRequest{
-		Key: "y",
-		Value: "20",
-	}); err != nil {
-		t.Fatal(err)
-	}
+	t.Fatalf(
+		"node did not become leader; state=%s term=%d",
+		node.State(),
+		node.CurrentTerm(),
+	)
+}
 
-	if _, err := firstServer.Delete(ctx, &api.DeleteRequest{
-		Key: "y",
-	}); err != nil {
-		t.Fatal(err)
-	}
+func TestGRPCServerPutAppliesCommittedCommand(
+	t *testing.T,
+) {
+	server, store, _ := newTestGRPCServer(t)
 
-	
-	secondServer := NewGRPCServer(kv.NewStore(), wal.NewWAL(filename))
-
-	if err := secondServer.Recover(); err != nil {
-		t.Fatal(err)
-	}
-
-	xResp, err := secondServer.Get(ctx, &api.GetRequest{
-		Key: "x",
-	})
+	response, err := server.Put(
+		context.Background(),
+		&api.PutRequest{
+			Key:   "name",
+			Value: "Karthik",
+		},
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if !xResp.Exists {
-		t.Fatal("expected x to be recovered")
-	}
-	
-	if xResp.GetValue() != "10" {
-		t.Fatalf("expected %q, got %q", "10", xResp.GetValue())
+	if !response.GetSuccess() {
+		t.Fatal("expected PUT to succeed")
 	}
 
-	nameResp, err := secondServer.Get(ctx, &api.GetRequest{
-		Key: "name",
-	})
+	value, exists := store.Get("name")
+
+	if !exists {
+		t.Fatal("expected key to exist")
+	}
+
+	if value != "Karthik" {
+		t.Fatalf(
+			"expected value %q, got %q",
+			"Karthik",
+			value,
+		)
+	}
+}
+
+func TestGRPCServerDeleteAppliesCommittedCommand(
+	t *testing.T,
+) {
+	server, store, _ := newTestGRPCServer(t)
+
+	if _, err := server.Put(
+		context.Background(),
+		&api.PutRequest{
+			Key:   "name",
+			Value: "Karthik",
+		},
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	response, err := server.Delete(
+		context.Background(),
+		&api.DeleteRequest{
+			Key: "name",
+		},
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if !nameResp.Exists {
-		t.Fatal("expected name to be recovered")
+	if !response.GetSuccess() {
+		t.Fatal("expected DELETE to succeed")
 	}
 
-	if nameResp.GetValue() != "Lucy" {
-		t.Fatalf("expected %q, got %q", "Lucy", nameResp.GetValue())
+	if _, exists := store.Get("name"); exists {
+		t.Fatal("expected key to be deleted")
+	}
+}
+
+func TestGRPCServerGetReadsAppliedValue(
+	t *testing.T,
+) {
+	server, _, _ := newTestGRPCServer(t)
+
+	if _, err := server.Put(
+		context.Background(),
+		&api.PutRequest{
+			Key:   "language",
+			Value: "Go",
+		},
+	); err != nil {
+		t.Fatal(err)
 	}
 
-	yResp, err := secondServer.Get(ctx, &api.GetRequest{
-		Key: "y",
-	})
+	response, err := server.Get(
+		context.Background(),
+		&api.GetRequest{
+			Key: "language",
+		},
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if yResp.Exists {
-		t.Fatal("expected y to be remaining deleted after recovery")
+	if !response.GetExists() {
+		t.Fatal("expected key to exist")
 	}
 
-	if yResp.GetValue() != "" {
-		t.Fatalf("expected %q, got %q", "", yResp.GetValue())
+	if response.GetValue() != "Go" {
+		t.Fatalf(
+			"expected value %q, got %q",
+			"Go",
+			response.GetValue(),
+		)
+	}
+}
+
+func TestGRPCServerPutRejectsNonLeader(
+	t *testing.T,
+) {
+	store := kv.NewStore()
+	node := raft.NewNode("node1", nil)
+
+	server := NewGRPCServer(store, node)
+
+	_, err := server.Put(
+		context.Background(),
+		&api.PutRequest{
+			Key:   "x",
+			Value: "10",
+		},
+	)
+	if err == nil {
+		t.Fatal("expected non-leader error")
 	}
 
-	records, err := secondServer.wal.Replay()
-	if err != nil {
-		t.Fatal(err)
+	if status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf(
+			"expected code %q, got %q",
+			codes.FailedPrecondition,
+			status.Code(err),
+		)
+	}
+}
+
+func TestGRPCServerPutRejectsInvalidKey(
+	t *testing.T,
+) {
+	server, _, _ := newTestGRPCServer(t)
+
+	_, err := server.Put(
+		context.Background(),
+		&api.PutRequest{
+			Key:   "first name",
+			Value: "Karthik",
+		},
+	)
+	if err == nil {
+		t.Fatal("expected invalid key error")
 	}
 
-	if len(records) != 4 {
-		t.Fatalf("expected 4 WAL records after recovery, got %d", len(records))
+	if status.Code(err) != codes.InvalidArgument {
+		t.Fatalf(
+			"expected code %q, got %q",
+			codes.InvalidArgument,
+			status.Code(err),
+		)
 	}
 }

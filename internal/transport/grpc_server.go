@@ -2,13 +2,12 @@ package transport
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"strings"
-	"sync"
 
 	"github.com/itxkarthik/arbiterdb/api"
 	"github.com/itxkarthik/arbiterdb/internal/kv"
-	"github.com/itxkarthik/arbiterdb/internal/wal"
+	"github.com/itxkarthik/arbiterdb/internal/raft"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -17,81 +16,99 @@ type GRPCServer struct {
 	api.UnimplementedKVServiceServer
 
 	store *kv.Store
-	wal   *wal.WAL
-	mu    sync.Mutex
+	node  *raft.Node
 }
 
-func NewGRPCServer(store *kv.Store, walLog *wal.WAL) *GRPCServer {
+func NewGRPCServer(store *kv.Store, node *raft.Node) *GRPCServer {
 	return &GRPCServer{
 		store: store,
-		wal:   walLog,
+		node:  node,
 	}
 }
 
-func (s *GRPCServer) Put(_ context.Context, req *api.PutRequest) (*api.PutResponse, error) {
-	key := req.GetKey()
-	value := req.GetValue()
-
-	if err := validateKey(key); err != nil {
-		return nil, err
-	}
-	if strings.ContainsAny(value, "\r\n") {
+func (s *GRPCServer) Put(ctx context.Context, req *api.PutRequest) (*api.PutResponse, error) {
+	if req == nil {
 		return nil, status.Error(
 			codes.InvalidArgument,
-			"value cannot contain newline characters",
+			"request cannot be nil",
 		)
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	if err := validateKey(req.GetKey()); err != nil {
+		return nil, err
+	}
 
-	record := "PUT " + key + " " + value
-
-	if err := s.wal.Append(record); err != nil {
-		return nil, status.Errorf(
-			codes.Internal,
-			"failed to append record to WAL: %v",
-			err,
+	if s.node == nil {
+		return nil, status.Error(
+			codes.FailedPrecondition,
+			"Raft node is not configured",
 		)
 	}
-	s.store.Put(key, value)
-
+	_, err := s.node.Propose(
+		ctx,
+		raft.Command{
+			Type:  raft.CommandPut,
+			Key:   req.GetKey(),
+			Value: req.GetValue(),
+		},
+	)
+	if err != nil {
+		return nil, raftProposalStatus(err)
+	}
 	return &api.PutResponse{Success: true}, nil
 }
 
 func (s *GRPCServer) Get(_ context.Context, req *api.GetRequest) (*api.GetResponse, error) {
-	key := req.GetKey()
+	if req == nil {
+		return nil, status.Error(
+			codes.InvalidArgument,
+			"request cannot be nil",
+		)
+	}
 
-	if err := validateKey(key); err != nil {
+	if err := validateKey(req.GetKey()); err != nil {
 		return nil, err
 	}
+
+	if s.store == nil {
+		return nil, status.Error(
+			codes.FailedPrecondition,
+			"KV store is not configured",
+		)
+	}
 	
-	value, exists := s.store.Get(key)
+	value, exists := s.store.Get(req.GetKey())
 
 	return &api.GetResponse{Value: value, Exists: exists}, nil
 }
 
-func (s *GRPCServer) Delete(_ context.Context, req *api.DeleteRequest) (*api.DeleteResponse, error) {
-	key := req.GetKey()
-
-	if err := validateKey(key); err != nil {
-		return nil, err
-	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	record := "DELETE " + key
-
-	if err := s.wal.Append(record); err != nil {
-		return nil, status.Errorf(
-			codes.Internal,
-			"failed to append record to WAL: %v",
-			err,
+func (s *GRPCServer) Delete(ctx context.Context, req *api.DeleteRequest) (*api.DeleteResponse, error) {
+	if req == nil {
+		return nil, status.Error(
+			codes.InvalidArgument,
+			"request cannot be nil",
 		)
 	}
-	s.store.Delete(key)
+	if err := validateKey(req.GetKey()); err != nil {
+		return nil, err
+	}
+	if s.node == nil {
+		return nil, status.Error(
+			codes.FailedPrecondition,
+			"Raft node is not configured",
+		)
+	}
 
+	_, err := s.node.Propose(
+		ctx,
+		raft.Command{
+			Type: raft.CommandDelete,
+			Key: req.GetKey(),
+		},
+	)
+	if err != nil {
+		return nil, raftProposalStatus(err)
+	}
 	return &api.DeleteResponse{Success: true}, nil
 }
 
@@ -112,57 +129,42 @@ func validateKey(key string) error {
 	return nil
 }
 
-func (s *GRPCServer) Recover() error {
-	records, err := s.wal.Replay()
-	if err != nil {
-		return  err
-	}
-
-	for _, record := range records {
-		if err := s.applyRecoveredRecord(record); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (s *GRPCServer) applyRecoveredRecord(record string) error {
-	parts := strings.SplitN(record, " ", 3)
-
-	if len(parts) == 0 || parts[0] == "" {
-		return nil
-	}
-
-	switch parts[0] {
-	case "PUT":
-		if len(parts) != 3 {
-			return fmt.Errorf("invalid WAL PUT record: %q", record)
-		}
-
-		key, value := parts[1], parts[2]
-
-		if err := validateKey(key); err != nil {
-			return fmt.Errorf("invalid WAL record %q: %w", record, err)
-		}
-
-		s.store.Put(key, value)
-		return nil
-
-	case "DELETE":
-		if len(parts) != 2 {
-			return fmt.Errorf("invalid WAL DELETE record %q", record)
-		}
-
-		key := parts[1]
-
-		if err := validateKey(key); err != nil {
-			return fmt.Errorf("invalid WAL record %q: %w", record, err)
-		}
-
-		s.store.Delete(key)
-		return nil
-
+func raftProposalStatus(err error) error {
+	switch {
+	case errors.Is(err, raft.ErrNotLeader):
+		return status.Error(
+			codes.FailedPrecondition,
+			err.Error(),
+		)
+	case errors.Is(err, raft.ErrNotCommitted):
+		return status.Error(
+			codes.Unavailable,
+			err.Error(),
+		)
+	case errors.Is(err, raft.ErrNotApplied):
+		return status.Error(
+			codes.Internal,
+			err.Error(),
+		)
+	case errors.Is(err, raft.ErrStateMachineUnavailable):
+		return status.Error(
+			codes.FailedPrecondition,
+			err.Error(),
+		)
+	case errors.Is(err, context.DeadlineExceeded):
+		return status.Error(
+			codes.DeadlineExceeded,
+			err.Error(),
+		)
+	case errors.Is(err, context.Canceled):
+		return status.Error(
+			codes.Canceled,
+			err.Error(),
+		)
 	default:
-		return fmt.Errorf("unknown WAL record command: %q", parts[0])
+		return status.Error(
+			codes.Internal,
+			err.Error(),
+		)
 	}
 }

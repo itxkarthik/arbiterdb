@@ -9,6 +9,7 @@ import (
 var (
 	ErrNotLeader     = errors.New("node is not the leader")
 	ErrNotCommitted  = errors.New("entry was not committed")
+	ErrNotApplied    = errors.New("entry was committed but not applied")
 )
 
 func (n *Node) Propose(ctx context.Context, command Command) (LogEntry, error) {
@@ -35,25 +36,37 @@ func (n *Node) Propose(ctx context.Context, command Command) (LogEntry, error) {
 
 	committed := n.commitIndex >= entry.Index
 	n.mu.Unlock()
-	if committed {
-		return entry, nil
+	
+	if !committed {
+		n.replicateToAll(ctx)
+		n.mu.RLock()
+
+		committed = n.commitIndex >= entry.Index
+		stillLeader := n.state == StateLeader
+
+		n.mu.RUnlock()
+
+		if !committed {
+			if err := ctx.Err(); err != nil {
+				return entry, fmt.Errorf("replication of entry %d stopped: %w", entry.Index, err)
+			}
+			if !stillLeader {
+				return entry, ErrNotLeader
+			}
+			return entry, ErrNotCommitted
+		}
 	}
 
-	n.replicateToAll(ctx)
+	if err := n.applyCommittedEntries(); err != nil {
+		return entry, err
+	}
+
 	n.mu.RLock()
-
-	committed = n.commitIndex >= entry.Index
-	stillLeader := n.state == StateLeader
-
+	applied := n.lastApplied >= entry.Index
 	n.mu.RUnlock()
-	if committed {
-		return entry, nil
+	
+	if !applied {
+		return entry, ErrNotApplied
 	}
-	if err := ctx.Err(); err != nil {
-		return entry, fmt.Errorf("replication of entry %d stopped: %w", entry.Index, err)
-	}
-	if !stillLeader {
-		return entry, ErrNotLeader
-	}
-	return entry, ErrNotCommitted
+	return entry, nil
 }

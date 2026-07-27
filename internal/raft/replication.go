@@ -51,7 +51,9 @@ func (n *Node) replicateToPeer(ctx context.Context, peer string) {
 		if err != nil {
 			return
 		}
-		if n.processAppendEntriesResponse(peer, term, req, resp) {
+		stop := n.processAppendEntriesResponse(peer, term, req, resp)
+		if stop {
+			_ = n.applyCommittedEntries()
 			return
 		}
 	}

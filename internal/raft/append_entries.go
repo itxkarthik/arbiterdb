@@ -2,9 +2,18 @@ package raft
 
 func (n *Node) HandleAppendEntries(req AppendEntriesRequest) AppendEntriesResponse {
 	n.mu.Lock()
-	defer n.mu.Unlock()
 
-	return n.handleAppendEntriesLocked(req)
+	resp := n.handleAppendEntriesLocked(req)
+
+	shouldApply := resp.Success && n.lastApplied < n.commitIndex
+
+	n.mu.Unlock()
+
+	if shouldApply {
+		_ = n.applyCommittedEntries()
+	}
+
+	return resp
 }
 
 func (n *Node) handleAppendEntriesLocked(req AppendEntriesRequest) AppendEntriesResponse {

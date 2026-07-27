@@ -8,6 +8,7 @@ import (
 	"github.com/itxkarthik/arbiterdb/api"
 	"github.com/itxkarthik/arbiterdb/internal/kv"
 	"github.com/itxkarthik/arbiterdb/internal/raft"
+	"github.com/itxkarthik/arbiterdb/internal/statemachine"
 	"github.com/itxkarthik/arbiterdb/internal/transport"
 	"github.com/itxkarthik/arbiterdb/internal/wal"
 	"google.golang.org/grpc"
@@ -19,22 +20,27 @@ func main() {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-
-	voteTransport := transport.NewGRPCVoteTransport()
-	defer voteTransport.Close()
+	
+	machine := statemachine.NewKVStateMachine(store, walLog)
+	if err := machine.Recover(); err != nil {
+		log.Fatal("failed to recover state: ", err)
+	}
+	
+	raftTransport := transport.NewGRPCVoteTransport()
+	defer raftTransport.Close()
 
 	//Temporary single-node conf
 	nodeID := "node1"
 	peerAddresses := []string{}
 
-	raftNode := raft.NewNodeWithRaftTransport(nodeID, peerAddresses, voteTransport)
+	raftNode := raft.NewNodeWithRaftTransport(nodeID, peerAddresses, raftTransport)
 
-	kvServer := transport.NewGRPCServer(store, walLog)
-	raftService := transport.NewRaftGRPCServer(raftNode)
-
-	if err := kvServer.Recover(); err != nil {
-		log.Fatal("failed to recover state: ", err)
+	if err := raftNode.SetStateMachine(machine); err != nil {
+		log.Fatal("failed to set state machine: ", err)
 	}
+
+	kvServer := transport.NewGRPCServer(store, raftNode)
+	raftService := transport.NewRaftGRPCServer(raftNode)
 
 	listener, err := net.Listen("tcp", "localhost:8080")
 	if err != nil {

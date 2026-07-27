@@ -26,6 +26,10 @@ type Node struct {
 	nextIndex      map[string]uint64
 	matchIndex     map[string]uint64
 	replicationLocks map[string]*sync.Mutex
+
+	stateMachine StateMachine
+	applyMu sync.Mutex
+	applyErr error
 }
 
 func NewNode(id string, peers []string) *Node {

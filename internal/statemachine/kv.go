@@ -1,0 +1,140 @@
+package statemachine
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+
+	"github.com/itxkarthik/arbiterdb/internal/kv"
+	"github.com/itxkarthik/arbiterdb/internal/raft"
+	"github.com/itxkarthik/arbiterdb/internal/wal"
+)
+
+var (
+	ErrStoreUnavailable = errors.New("KV Store is not configured")
+	ErrWALUnavailable   = errors.New("WAL is not configured")
+)
+
+type KVStateMachine struct {
+	mu sync.Mutex
+	store *kv.Store
+	wal *wal.WAL
+}
+
+func NewKVStateMachine(store *kv.Store, walLog *wal.WAL) *KVStateMachine {
+	return &KVStateMachine{
+		store: store,
+		wal: walLog,
+	}
+}
+
+func (s *KVStateMachine) Apply(command raft.Command) error {
+	if err := s.validate(); err != nil {
+		return err
+	}
+	if err := command.Validate(); err != nil {
+		return err
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	record, err := json.Marshal(command)
+	if err != nil {
+		return fmt.Errorf("encode command: %w", err)
+	}
+
+	// WAL first, state-machine mutation second.
+	if err := s.wal.Append(string(record)); err != nil {
+		return fmt.Errorf("append to WAL: %w", err)
+	}
+	return s.applyWithoutWAL(command)
+}
+
+func (s *KVStateMachine) applyWithoutWAL(command raft.Command) error {
+	switch command.Type {
+	case raft.CommandPut:
+		s.store.Put(command.Key, command.Value)
+		return nil
+	case raft.CommandDelete:
+		s.store.Delete(command.Key)
+		return nil
+	default:
+		return fmt.Errorf("unknown command type: %d", command.Type)
+	}
+}
+
+var _ raft.StateMachine = (*KVStateMachine)(nil)
+
+func (s *KVStateMachine) Recover() error {
+	if err := s.validate(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	records, err := s.wal.Replay()
+	if err != nil {
+		return fmt.Errorf("replay state-machine WAL: %w", err)
+	}
+	for index, record := range records {
+		command, err := decodeCommand(record)
+		if err != nil {
+			return fmt.Errorf("decode WAL record %d: %w", index, err)
+		}
+		if err := s.applyWithoutWAL(command); err != nil {
+			return fmt.Errorf("apply WAL record %d: %w", index, err)
+		}
+	}
+	return nil
+}
+
+func decodeCommand(record string) (raft.Command, error) {
+	var command raft.Command
+	if err := json.Unmarshal([]byte(record), &command); err == nil {
+		if validateErr := command.Validate(); validateErr == nil {
+			return command, nil
+		}
+	}
+	// Compatibility with the previous plain-text WAL format
+	parts := strings.Fields(record)
+	if len(parts) == 0 {
+		return raft.Command{}, fmt.Errorf("empty WAL record")
+	}
+	switch strings.ToUpper(parts[0]) {
+	case "PUT":
+		if len(parts) < 3 {
+			return raft.Command{}, fmt.Errorf("invalid PUT command: %q", record)
+		}
+		return raft.Command{
+			Type:  raft.CommandPut,
+			Key:   parts[1],
+			Value: strings.Join(parts[2:], " "),
+		}, nil
+	case "DELETE":
+		if len(parts) != 2 {
+			return raft.Command{}, fmt.Errorf("invalid DELETE command: %q", record)
+		}
+		return raft.Command{
+			Type:  raft.CommandDelete,
+			Key:   parts[1],
+		}, nil
+	default:
+		return raft.Command{}, fmt.Errorf("unknown WAL operation: %q", parts[0])
+	}
+}
+
+func (s *KVStateMachine) validate() error {
+	if s == nil {
+		return fmt.Errorf("KV state machine is nil")
+	}
+	if s.store == nil {
+		return ErrStoreUnavailable
+	}
+	if s.wal == nil {
+		return ErrWALUnavailable
+	}
+	return nil
+}
