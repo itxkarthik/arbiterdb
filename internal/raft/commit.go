@@ -27,6 +27,7 @@ func (n *Node) advanceCommitIndexLocked() {
 		}
 		if replicaCount >= majority {
 			n.commitIndex = index
+			n.notifyProgressLocked()
 			break
 		}
 	}

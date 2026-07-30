@@ -42,6 +42,8 @@ func (n *Node) startElectionLocked() (uint64, error) {
 	n.nextIndex = make(map[string]uint64)
 	n.matchIndex = make(map[string]uint64)
 	n.replicationLocks = make(map[string]*sync.Mutex)
+
+	n.notifyProgressLocked()
 	
 	return n.currentTerm, nil
 }
@@ -75,7 +77,7 @@ func (n *Node) becomeLeaderLocked() error {
 		n.matchIndex[peer] = 0
 		n.replicationLocks[peer] = &sync.Mutex{}
 	}
-	
+	n.notifyProgressLocked()
 	return nil
 }
 
@@ -105,6 +107,8 @@ func (n *Node) becomeFollowerLocked(term uint64) error {
 	n.nextIndex = make(map[string]uint64)
 	n.matchIndex = make(map[string]uint64)
 	n.replicationLocks = make(map[string]*sync.Mutex)
+
+	n.notifyProgressLocked()
 	
 	return nil
 }

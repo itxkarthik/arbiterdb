@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"time"	
 	"testing"
 )
 
@@ -225,13 +226,15 @@ func TestProposalCommitsAfterMajorityReplication(
 	}
 }
 
-func TestProposalDoesNotCommitWithoutMajority(
+func TestProposalTimesOutWithoutMajority(
 	t *testing.T,
 ) {
 	node := NewNode(
 		"node1",
 		[]string{"node2", "node3"},
 	)
+
+	attachTestStateMachine(t, node)
 
 	node.appendEntriesTransport =
 		appendEntriesTransportFunc(
@@ -255,8 +258,14 @@ func TestProposalDoesNotCommitWithoutMajority(
 		t.Fatal(err)
 	}
 
-	_, err := node.Propose(
+	ctx, cancel := context.WithTimeout(
 		context.Background(),
+		75*time.Millisecond,
+	)
+	defer cancel()
+
+	entry, err := node.Propose(
+		ctx,
 		Command{
 			Type:  CommandPut,
 			Key:   "x",
@@ -264,10 +273,17 @@ func TestProposalDoesNotCommitWithoutMajority(
 		},
 	)
 
-	if !errors.Is(err, ErrNotCommitted) {
+	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf(
-			"expected ErrNotCommitted, got %v",
+			"expected deadline exceeded, got %v",
 			err,
+		)
+	}
+
+	if entry.Index != 1 {
+		t.Fatalf(
+			"expected entry index 1, got %d",
+			entry.Index,
 		)
 	}
 
@@ -275,6 +291,13 @@ func TestProposalDoesNotCommitWithoutMajority(
 		t.Fatalf(
 			"expected commit index 0, got %d",
 			node.CommitIndex(),
+		)
+	}
+
+	if node.LastApplied() != 0 {
+		t.Fatalf(
+			"expected lastApplied 0, got %d",
+			node.LastApplied(),
 		)
 	}
 }

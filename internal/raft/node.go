@@ -30,6 +30,8 @@ type Node struct {
 	stateMachine StateMachine
 	applyMu sync.Mutex
 	applyErr error
+
+	progressCh chan struct{}
 }
 
 func NewNode(id string, peers []string) *Node {
@@ -53,6 +55,7 @@ func newNodeWithElectionTimeout(id string, peers []string, timeoutFn electionTim
 		nextIndex:         make(map[string]uint64),
 		matchIndex:        make(map[string]uint64),
 		replicationLocks:  make(map[string]*sync.Mutex),
+		progressCh: 	   make(chan struct{}),
 	}
 }
 

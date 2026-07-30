@@ -73,6 +73,8 @@ func (n *Node) applyCommittedEntries() error {
 			return err
 		}
 		n.lastApplied = entry.Index
+		n.applyErr = nil
+		n.notifyProgressLocked()
 		n.mu.Unlock()
 	}
 }
@@ -82,4 +84,5 @@ func (n *Node) recordApplyError(err error) {
 	defer n.mu.Unlock()
 
 	n.applyErr = err
+	n.notifyProgressLocked()
 }

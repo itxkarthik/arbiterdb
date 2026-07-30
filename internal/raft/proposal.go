@@ -13,6 +13,14 @@ var (
 )
 
 func (n *Node) Propose(ctx context.Context, command Command) (LogEntry, error) {
+	if ctx == nil {
+		return LogEntry{}, fmt.Errorf("proposal context cannot be nil")
+	}
+
+	if err := ctx.Err(); err != nil {
+		return LogEntry{}, fmt.Errorf("proposal context error: %w", err)
+	}
+	
 	n.mu.Lock()
 
 	if n.state != StateLeader {
@@ -25,6 +33,8 @@ func (n *Node) Propose(ctx context.Context, command Command) (LogEntry, error) {
 		return LogEntry{}, ErrNotLeader
 	}
 
+	proposalTerm := n.currentTerm
+
 	entry, err := n.appendEntryLocked(command)
 	if err != nil {
 		n.mu.Unlock()
@@ -34,39 +44,19 @@ func (n *Node) Propose(ctx context.Context, command Command) (LogEntry, error) {
 	// This immediately commits in a single-node cluster.
 	n.advanceCommitIndexLocked()
 
-	committed := n.commitIndex >= entry.Index
 	n.mu.Unlock()
-	
-	if !committed {
-		n.replicateToAll(ctx)
-		n.mu.RLock()
 
-		committed = n.commitIndex >= entry.Index
-		stillLeader := n.state == StateLeader
-
-		n.mu.RUnlock()
-
-		if !committed {
-			if err := ctx.Err(); err != nil {
-				return entry, fmt.Errorf("replication of entry %d stopped: %w", entry.Index, err)
-			}
-			if !stillLeader {
-				return entry, ErrNotLeader
-			}
-			return entry, ErrNotCommitted
-		}
-	}
-
+	// Apply immediately if the proposal was committed in a single node clusrer
 	if err := n.applyCommittedEntries(); err != nil {
 		return entry, err
 	}
 
-	n.mu.RLock()
-	applied := n.lastApplied >= entry.Index
-	n.mu.RUnlock()
-	
-	if !applied {
-		return entry, ErrNotApplied
+	// Trigger replication immediately. Propose does not wait for every peer RPC directly.
+	go n.replicateToAll(ctx)
+
+	if err := n.waitForEntryApplied(ctx, entry.Index, proposalTerm); err != nil {
+		return entry, err
 	}
+	
 	return entry, nil
 }
