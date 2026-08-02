@@ -3,7 +3,7 @@ package raft
 import "testing"
 
 func TestHandleRequestVoteGrantsVote(t *testing.T) {
-	node := NewNode("node1", nil)
+	node := newTestNode(t, "node1", nil)
 
 	response := node.HandleRequestVote(RequestVoteRequest{
 		Term:         1,
@@ -48,7 +48,7 @@ func TestHandleRequestVoteGrantsVote(t *testing.T) {
 }
 
 func TestHandleRequestVoteRejectsStaleTerm(t *testing.T) {
-	node := NewNode("node1", nil)
+	node := newTestNode(t, "node1", nil)
 
 	if _, err := node.startElection(); err != nil {
 		t.Fatal(err)
@@ -103,7 +103,7 @@ func TestHandleRequestVoteRejectsStaleTerm(t *testing.T) {
 func TestHandleRequestVoteRejectsSecondCandidateInSameTerm(
 	t *testing.T,
 ) {
-	node := NewNode("node1", nil)
+	node := newTestNode(t, "node1", nil)
 
 	firstResponse := node.HandleRequestVote(RequestVoteRequest{
 		Term:        1,
@@ -135,7 +135,7 @@ func TestHandleRequestVoteRejectsSecondCandidateInSameTerm(
 func TestHandleRequestVoteAllowsSameCandidateAgain(
 	t *testing.T,
 ) {
-	node := NewNode("node1", nil)
+	node := newTestNode(t, "node1", nil)
 
 	request := RequestVoteRequest{
 		Term:        1,
@@ -164,7 +164,7 @@ func TestHandleRequestVoteAllowsSameCandidateAgain(
 func newNodeWithVoteTestLog(t *testing.T) *Node {
 	t.Helper()
 
-	node := NewNode("node1", nil)
+	node := newTestNode(t, "node1", nil)
 
 	if _, err := node.startElection(); err != nil {
 		t.Fatal(err)
@@ -307,7 +307,7 @@ func TestHigherTermStaleLogStillUpdatesNodeTerm(
 }
 
 func TestGrantedVoteSignalsElectionTimerReset(t *testing.T) {
-	node := NewNode("node1", nil)
+	node := newTestNode(t, "node1", nil)
 
 	response := node.HandleRequestVote(RequestVoteRequest{
 		Term:        1,
@@ -326,7 +326,7 @@ func TestGrantedVoteSignalsElectionTimerReset(t *testing.T) {
 }
 
 func TestRejectedVoteDoesNotResetElectionTimer(t *testing.T) {
-	node := NewNode("node1", nil)
+	node := newTestNode(t, "node1", nil)
 
 	if _, err := node.startElection(); err != nil {
 		t.Fatal(err)

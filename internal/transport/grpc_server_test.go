@@ -31,11 +31,7 @@ func newTestGRPCServer(
 		walLog,
 	)
 
-	node := raft.NewNodeWithRaftTransport(
-		"node1",
-		nil,
-		nil,
-	)
+	node := newTestRaftNodeWithTransport(t, "node1", nil, nil)
 
 	if err := node.SetStateMachine(machine); err != nil {
 		t.Fatal(err)
@@ -188,7 +184,7 @@ func TestGRPCServerPutRejectsNonLeader(
 	t *testing.T,
 ) {
 	store := kv.NewStore()
-	node := raft.NewNode("node1", nil)
+	node := newTestRaftNode(t, "node1", nil)
 
 	server := NewGRPCServer(store, node)
 

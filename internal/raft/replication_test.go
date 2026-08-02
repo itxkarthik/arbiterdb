@@ -42,7 +42,7 @@ func (f appendEntriesTransportFunc) AppendEntries(
 func TestBecomeLeaderInitializesReplicationState(
 	t *testing.T,
 ) {
-	node := NewNode(
+	node := newTestNode(t, 
 		"node1",
 		[]string{"node2", "node3"},
 	)
@@ -95,7 +95,7 @@ func TestBecomeLeaderInitializesReplicationState(
 func TestSingleNodeProposalCommitsImmediately(
 	t *testing.T,
 ) {
-	node := NewNode("node1", nil)
+	node := newTestNode(t, "node1", nil)
 
 	attachTestStateMachine(t, node)
 
@@ -143,7 +143,7 @@ func TestSingleNodeProposalCommitsImmediately(
 func TestProposalCommitsAfterMajorityReplication(
 	t *testing.T,
 ) {
-	node := NewNode(
+	node := newTestNode(t, 
 		"node1",
 		[]string{"node2", "node3"},
 	)
@@ -229,7 +229,7 @@ func TestProposalCommitsAfterMajorityReplication(
 func TestProposalTimesOutWithoutMajority(
 	t *testing.T,
 ) {
-	node := NewNode(
+	node := newTestNode(t, 
 		"node1",
 		[]string{"node2", "node3"},
 	)
@@ -305,7 +305,7 @@ func TestProposalTimesOutWithoutMajority(
 func TestReplicationDecrementsNextIndexAndRetries(
 	t *testing.T,
 ) {
-	node := NewNode(
+	node := newTestNode(t, 
 		"node1",
 		[]string{"node2"},
 	)
@@ -414,7 +414,7 @@ func TestReplicationDecrementsNextIndexAndRetries(
 func TestLeaderDoesNotCommitOldTermEntryDirectly(
 	t *testing.T,
 ) {
-	node := NewNode(
+	node := newTestNode(t, 
 		"node1",
 		[]string{"node2", "node3"},
 	)
@@ -484,7 +484,7 @@ func TestLeaderDoesNotCommitOldTermEntryDirectly(
 func TestReplicationStepsDownOnHigherTerm(
 	t *testing.T,
 ) {
-	node := NewNode(
+	node := newTestNode(t, 
 		"node1",
 		[]string{"node2"},
 	)

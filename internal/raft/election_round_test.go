@@ -48,7 +48,7 @@ func TestMajorityFor(t *testing.T) {
 }
 
 func TestSingleNodeElectionBecomesLeader(t *testing.T) {
-	node := NewNode("node1", nil)
+	node := newTestNode(t, "node1", nil)
 
 	node.runElection(context.Background())
 
@@ -104,7 +104,7 @@ func TestElectionBecomesLeaderWithMajority(t *testing.T) {
 		},
 	)
 
-	node := NewNodeWithVoteTransport(
+	node := newTestNodeWithVoteTransport(t, 
 		"node1",
 		[]string{"node2", "node3"},
 		transport,
@@ -144,7 +144,7 @@ func TestElectionRemainsCandidateWithoutMajority(
 		},
 	)
 
-	node := NewNodeWithVoteTransport(
+	node := newTestNodeWithVoteTransport(t, 
 		"node1",
 		[]string{"node2", "node3"},
 		transport,
@@ -188,7 +188,7 @@ func TestElectionIgnoresVoteRequestErrors(t *testing.T) {
 		},
 	)
 
-	node := NewNodeWithVoteTransport(
+	node := newTestNodeWithVoteTransport(t, 
 		"node1",
 		[]string{"node2", "node3"},
 		transport,
@@ -228,7 +228,7 @@ func TestElectionStepsDownOnHigherTermResponse(
 		},
 	)
 
-	node := NewNodeWithVoteTransport(
+	node := newTestNodeWithVoteTransport(t, 
 		"node1",
 		[]string{"node2", "node3"},
 		transport,
@@ -290,7 +290,7 @@ func TestOldElectionResponseCannotElectNode(
 		},
 	)
 
-	node := NewNodeWithVoteTransport(
+	node := newTestNodeWithVoteTransport(t, 
 		"node1",
 		[]string{"node2"},
 		transport,
@@ -347,7 +347,7 @@ func TestElectionSendsCurrentLogMetadata(t *testing.T) {
 		},
 	)
 
-	node := NewNodeWithVoteTransport(
+	node := newTestNodeWithVoteTransport(t, 
 		"node1",
 		[]string{"node2"},
 		transport,

@@ -20,7 +20,7 @@ const raftTestBufferSize = 1024 * 1024
 func TestGRPCVoteTransportRequestVote(t *testing.T) {
 	listener := bufconn.Listen(raftTestBufferSize)
 
-	follower := raft.NewNode("node2", nil)
+	follower := newTestRaftNode(t, "node2", nil)
 
 	grpcServer := grpc.NewServer()
 
@@ -119,7 +119,7 @@ func TestGRPCVoteTransportRejectsSecondCandidate(
 	t *testing.T,
 ) {
 	listener := bufconn.Listen(raftTestBufferSize)
-	follower := raft.NewNode("node2", nil)
+	follower := newTestRaftNode(t, "node2", nil)
 
 	grpcServer := grpc.NewServer()
 
@@ -205,7 +205,7 @@ func TestGRPCVoteTransportRejectsSecondCandidate(
 
 func TestRaftGRPCServerRejectsNilRequest(t *testing.T) {
 	server := NewRaftGRPCServer(
-		raft.NewNode("node1", nil),
+		newTestRaftNode(t, "node1", nil),
 	)
 
 	_, err := server.RequestVote(

@@ -12,7 +12,7 @@ import (
 func TestProposalWaitsForDelayedMajority(
 	t *testing.T,
 ) {
-	node := NewNode(
+	node := newTestNode(t, 
 		"node1",
 		[]string{"node2", "node3"},
 	)
@@ -146,7 +146,7 @@ func TestProposalWaitsUntilEntryIsApplied(
 		release: make(chan struct{}),
 	}
 
-	node := NewNode("node1", nil)
+	node := newTestNode(t, "node1", nil)
 
 	if err := node.SetStateMachine(machine); err != nil {
 		t.Fatal(err)
@@ -217,7 +217,7 @@ func TestProposalWaitsUntilEntryIsApplied(
 func TestProposalReturnsWhenLeadershipIsLost(
 	t *testing.T,
 ) {
-	node := NewNode(
+	node := newTestNode(t, 
 		"node1",
 		[]string{"node2"},
 	)
@@ -310,7 +310,7 @@ func TestConcurrentProposalsApplyInLogOrder(
 	t *testing.T,
 ) {
 	machine := &recordingStateMachine{}
-	node := NewNode("node1", nil)
+	node := newTestNode(t, "node1", nil)
 
 	if err := node.SetStateMachine(machine); err != nil {
 		t.Fatal(err)

@@ -3,7 +3,7 @@ package raft
 import "testing"
 
 func TestNewNode(t *testing.T) {
-	node := NewNode(
+	node := newTestNode(t,
 		"node1",
 		[]string{"node2", "node3"},
 	)
@@ -35,7 +35,7 @@ func TestNewNode(t *testing.T) {
 }
 
 func TestAppendEntry(t *testing.T) {
-	node := NewNode(
+	node := newTestNode(t,
 		"node1",
 		nil,
 	)
@@ -96,7 +96,7 @@ func TestAppendEntry(t *testing.T) {
 }
 
 func TestAppendInvalidCommand(t *testing.T) {
-	node := NewNode(
+	node := newTestNode(t,
 		"node1",
 		nil,
 	)
@@ -115,7 +115,7 @@ func TestAppendInvalidCommand(t *testing.T) {
 }
 
 func TestAppendDeleteWithValue(t *testing.T) {
-	node := NewNode("node1", nil)
+	node := newTestNode(t, "node1", nil)
 
 	_, err := node.appendEntry(Command{
 		Type:  CommandDelete,
@@ -137,7 +137,7 @@ func TestAppendDeleteWithValue(t *testing.T) {
 
 func TestNewNodeCopiesPeers(t *testing.T) {
 	peers := []string{"node2", "node3"}
-	node := NewNode("node1", peers)
+	node := newTestNode(t, "node1", peers)
 
 	// Verify NewNode copied the original slice.
 	peers[0] = "modified"
@@ -163,7 +163,7 @@ func TestNewNodeCopiesPeers(t *testing.T) {
 }
 
 func TestLogEntriesReturnsCopy(t *testing.T) {
-	node := NewNode("node1", nil)
+	node := newTestNode(t, "node1", nil)
 
 	_, err := node.appendEntry(Command{
 		Type:  CommandPut,

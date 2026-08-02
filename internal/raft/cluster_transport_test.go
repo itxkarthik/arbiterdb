@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"testing"
 )
 
 var errTestNodeUnavailable = errors.New("test Raft Node is unavailable")
@@ -12,19 +13,20 @@ var errTestNodeUnavailable = errors.New("test Raft Node is unavailable")
 type testCluster struct {
 	mu sync.RWMutex
 
-	nodes map[string]*Node
+	nodes    map[string]*Node
 	machines map[string]*testKVStateMachine
-	online map[string]bool
+	online   map[string]bool
 }
 
 type testKVStateMachine struct {
 	mu sync.RWMutex
 
-	data map[string]string
+	data     map[string]string
 	commands []Command
 }
 
-func newTestCluster(nodeIDs ...string) *testCluster {
+func newTestCluster(t *testing.T, nodeIDs ...string) *testCluster {
+	t.Helper()
 	cluster := &testCluster{
 		nodes:    make(map[string]*Node),
 		machines: make(map[string]*testKVStateMachine),
@@ -42,7 +44,7 @@ func newTestCluster(nodeIDs ...string) *testCluster {
 
 		machine := newTestKVStateMachine()
 
-		node := NewNodeWithRaftTransport(nodeID, peers, cluster)
+		node := newTestNodeWithRaftTransport(t, nodeID, peers, cluster)
 		if err := node.SetStateMachine(machine); err != nil {
 			panic(err)
 		}
@@ -55,7 +57,7 @@ func newTestCluster(nodeIDs ...string) *testCluster {
 
 func newTestKVStateMachine() *testKVStateMachine {
 	return &testKVStateMachine{
-		data:     make(map[string]string),
+		data: make(map[string]string),
 	}
 }
 
@@ -85,7 +87,6 @@ func (s *testKVStateMachine) Get(key string) (string, bool) {
 	value, exists := s.data[key]
 	return value, exists
 }
-
 
 func (s *testKVStateMachine) Commands() []Command {
 	s.mu.RLock()

@@ -3,7 +3,7 @@ package raft
 import "testing"
 
 func TestHandleAppendEntriesAcceptsHeartbeat(t *testing.T) {
-	node := NewNode("node1", nil)
+	node := newTestNode(t, "node1", nil)
 
 	if _, err := node.startElection(); err != nil {
 		t.Fatal(err)
@@ -55,7 +55,7 @@ func TestHandleAppendEntriesAcceptsHeartbeat(t *testing.T) {
 }
 
 func TestHandleAppendEntriesRejectsStaleTerm(t *testing.T) {
-	node := NewNode("node1", nil)
+	node := newTestNode(t, "node1", nil)
 
 	if _, err := node.startElection(); err != nil {
 		t.Fatal(err)
@@ -101,7 +101,7 @@ func TestHandleAppendEntriesRejectsStaleTerm(t *testing.T) {
 func TestAppendEntriesRejectsMissingPreviousEntry(
 	t *testing.T,
 ) {
-	node := NewNode("node1", nil)
+	node := newTestNode(t, "node1", nil)
 
 	response := node.HandleAppendEntries(
 		AppendEntriesRequest{
@@ -137,7 +137,7 @@ func TestAppendEntriesRejectsMissingPreviousEntry(
 func TestAppendEntriesReplacesConflictingSuffix(
 	t *testing.T,
 ) {
-	node := NewNode("node1", nil)
+	node := newTestNode(t, "node1", nil)
 
 	if _, err := node.startElection(); err != nil {
 		t.Fatal(err)
@@ -215,7 +215,7 @@ func TestAppendEntriesReplacesConflictingSuffix(
 func TestAppendEntriesCapsCommitIndexAtLastLogIndex(
 	t *testing.T,
 ) {
-	node := NewNode("node1", nil)
+	node := newTestNode(t, "node1", nil)
 
 	if _, err := node.startElection(); err != nil {
 		t.Fatal(err)

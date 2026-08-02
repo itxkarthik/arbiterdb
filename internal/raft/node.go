@@ -36,8 +36,16 @@ type Node struct {
 	progressCh chan struct{}
 }
 
-func NewNode(id string, peers []string) *Node {
-	return newNodeWithElectionTimeout(id, peers, randomElectionTimeout)
+func NewNode(id string, peers []string, storage Storage) (*Node, error) {
+	if storage == nil {
+		return nil, ErrStorageUnavailable
+	}
+
+	node := newNodeWithElectionTimeout(id, peers, randomElectionTimeout)
+	if err := node.SetStorage(storage); err != nil {
+		return nil, err
+	}
+	return node, nil
 }
 
 func newNodeWithElectionTimeout(id string, peers []string, timeoutFn electionTimeoutFunc) *Node {
@@ -61,17 +69,22 @@ func newNodeWithElectionTimeout(id string, peers []string, timeoutFn electionTim
 	}
 }
 
-func NewNodeWithVoteTransport(id string, peers []string, transport VoteTransport) *Node {
-	node := NewNode(id, peers)
+func NewNodeWithVoteTransport(id string, peers []string, storage Storage, transport VoteTransport) (*Node, error) {
+	node, err := NewNode(id, peers, storage)
+	if err != nil {
+		return nil, err
+	}
 	node.voteTransport = transport
-
-	return node
+	return node, nil
 }
 
-func NewNodeWithRaftTransport(id string, peers []string, transport RaftTransport) *Node {
-	node := NewNodeWithVoteTransport(id, peers, transport)
+func NewNodeWithRaftTransport(id string, peers []string, storage Storage, transport RaftTransport) (*Node, error) {
+	node, err := NewNodeWithVoteTransport(id, peers, storage, transport)
+	if err != nil {
+		return nil, err
+	}
 	node.appendEntriesTransport = transport
-	return node
+	return node, nil
 }
 
 func (n *Node) ID() string {

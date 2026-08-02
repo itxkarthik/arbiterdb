@@ -44,7 +44,7 @@ func proposeTestCommand(t *testing.T, leader *Node, command Command) LogEntry {
 func TestThreeNodeClusterElectsLeader(
 	t *testing.T,
 ) {
-	cluster := newTestCluster(
+	cluster := newTestCluster(t, 
 		"node1",
 		"node2",
 		"node3",
@@ -98,7 +98,7 @@ func TestThreeNodeClusterElectsLeader(
 func TestThreeNodeClusterReplicatesAndAppliesWrite(
 	t *testing.T,
 ) {
-	cluster := newTestCluster(
+	cluster := newTestCluster(t, 
 		"node1",
 		"node2",
 		"node3",
@@ -188,7 +188,7 @@ func TestThreeNodeClusterReplicatesAndAppliesWrite(
 func TestOfflineFollowerCatchesUp(
 	t *testing.T,
 ) {
-	cluster := newTestCluster(
+	cluster := newTestCluster(t, 
 		"node1",
 		"node2",
 		"node3",
@@ -289,7 +289,7 @@ func TestOfflineFollowerCatchesUp(
 func TestClusterElectsNewLeaderAfterFailure(
 	t *testing.T,
 ) {
-	cluster := newTestCluster(
+	cluster := newTestCluster(t, 
 		"node1",
 		"node2",
 		"node3",
@@ -423,7 +423,7 @@ func TestClusterElectsNewLeaderAfterFailure(
 func TestIsolatedLeaderCannotCommitWrite(
 	t *testing.T,
 ) {
-	cluster := newTestCluster(
+	cluster := newTestCluster(t, 
 		"node1",
 		"node2",
 		"node3",

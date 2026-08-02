@@ -24,7 +24,7 @@ func TestStorageRestoresHardStateAndLog(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	node := NewNode("node1", nil)
+	node := newTestNode(t, "node1", nil)
 	if err := node.SetStorage(storage); err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +35,7 @@ func TestStorageRestoresHardStateAndLog(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	restarted := NewNode("node1", nil)
+	restarted := newTestNode(t, "node1", nil)
 	if err := restarted.SetStorage(storage); err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +58,7 @@ func TestStorageRestoresFollowerLogMerge(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	node := NewNode("node1", nil)
+	node := newTestNode(t, "node1", nil)
 	if err := node.SetStorage(storage); err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func TestStorageRestoresFollowerLogMerge(t *testing.T) {
 		t.Fatal("expected AppendEntries to succeed")
 	}
 
-	restarted := NewNode("node1", nil)
+	restarted := newTestNode(t, "node1", nil)
 	if err := restarted.SetStorage(storage); err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestStorageRestoresAppliedIndex(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	node := NewNode("node1", nil)
+	node := newTestNode(t, "node1", nil)
 	if err := node.SetStorage(storage); err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestStorageRestoresAppliedIndex(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	restarted := NewNode("node1", nil)
+	restarted := newTestNode(t, "node1", nil)
 	if err := restarted.SetStorage(storage); err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,7 @@ func TestStorageRestoresAppliedIndex(t *testing.T) {
 }
 
 func TestFailedLogPersistenceDoesNotAppendEntry(t *testing.T) {
-	node := NewNode("node1", nil)
+	node := newTestNode(t, "node1", nil)
 	if err := node.SetStorage(failingStorage{saveLogErr: errors.New("disk full")}); err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +135,7 @@ func TestFailedLogPersistenceDoesNotAppendEntry(t *testing.T) {
 }
 
 func TestFailedHardStatePersistenceDoesNotStartElection(t *testing.T) {
-	node := NewNode("node1", nil)
+	node := newTestNode(t, "node1", nil)
 	if err := node.SetStorage(failingStorage{saveStateErr: errors.New("disk full")}); err != nil {
 		t.Fatal(err)
 	}

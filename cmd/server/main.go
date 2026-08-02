@@ -33,12 +33,12 @@ func main() {
 	nodeID := "node1"
 	peerAddresses := []string{}
 
-	raftNode := raft.NewNodeWithRaftTransport(nodeID, peerAddresses, raftTransport)
 	storage, err := raft.NewFileStorage("data/raft")
 	if err != nil {
 		log.Fatal("failed to create Raft storage: ", err)
 	}
-	if err := raftNode.SetStorage(storage); err != nil {
+	raftNode, err := raft.NewNodeWithRaftTransport(nodeID, peerAddresses, storage, raftTransport)
+	if err != nil {
 		log.Fatal("failed to restore Raft storage: ", err)
 	}
 

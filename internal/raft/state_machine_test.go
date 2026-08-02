@@ -26,7 +26,7 @@ func (s *recordingStateMachine) Apply(
 
 func TestApplyCommittedEntriesInOrder(t *testing.T) {
 	stateMachine := &recordingStateMachine{}
-	node := NewNode("node1", nil)
+	node := newTestNode(t, "node1", nil)
 
 	if err := node.SetStateMachine(stateMachine); err != nil {
 		t.Fatal(err)
@@ -87,7 +87,7 @@ func TestApplyCommittedEntriesInOrder(t *testing.T) {
 
 func TestDoesNotApplyUncommittedEntries(t *testing.T) {
 	stateMachine := &recordingStateMachine{}
-	node := NewNode("node1", nil)
+	node := newTestNode(t, "node1", nil)
 
 	if err := node.SetStateMachine(stateMachine); err != nil {
 		t.Fatal(err)
@@ -133,7 +133,7 @@ func TestApplyFailureDoesNotAdvanceLastApplied(
 		failAt: 2,
 	}
 
-	node := NewNode("node1", nil)
+	node := newTestNode(t, "node1", nil)
 
 	if err := node.SetStateMachine(stateMachine); err != nil {
 		t.Fatal(err)
@@ -180,7 +180,7 @@ func TestApplyFailureDoesNotAdvanceLastApplied(
 
 func TestSingleNodeProposalIsApplied(t *testing.T) {
 	stateMachine := &recordingStateMachine{}
-	node := NewNode("node1", nil)
+	node := newTestNode(t, "node1", nil)
 
 	if err := node.SetStateMachine(stateMachine); err != nil {
 		t.Fatal(err)

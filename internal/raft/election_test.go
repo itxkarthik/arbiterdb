@@ -6,7 +6,7 @@ import (
 )
 
 func TestStartElection(t *testing.T) {
-	node := NewNode("node1", []string{"node2", "node3"})
+	node := newTestNode(t, "node1", []string{"node2", "node3"})
 
 	term, err := node.startElection()
 	if err != nil {
@@ -42,7 +42,7 @@ func TestStartElection(t *testing.T) {
 }
 
 func TestCandidateStartsNewElection(t *testing.T) {
-	node := NewNode("node1", nil)
+	node := newTestNode(t, "node1", nil)
 
 	firstTerm, err := node.startElection()
 	if err != nil {
@@ -80,7 +80,7 @@ func TestCandidateStartsNewElection(t *testing.T) {
 }
 
 func TestCandidateBecomesLeader(t *testing.T) {
-	node := NewNode("node1", nil)
+	node := newTestNode(t, "node1", nil)
 
 	_, err := node.startElection()
 	if err != nil {
@@ -116,7 +116,7 @@ func TestCandidateBecomesLeader(t *testing.T) {
 }
 
 func TestFollowerCannotBecomeLeader(t *testing.T) {
-	node := NewNode("node1", nil)
+	node := newTestNode(t, "node1", nil)
 
 	err := node.becomeLeader()
 	if err == nil {
@@ -147,7 +147,7 @@ func TestFollowerCannotBecomeLeader(t *testing.T) {
 }
 
 func TestLeaderBecomesFollowerOnHigherTerm(t *testing.T) {
-	node := NewNode("node1", nil)
+	node := newTestNode(t, "node1", nil)
 
 	_, err := node.startElection()
 	if err != nil {
@@ -186,7 +186,7 @@ func TestLeaderBecomesFollowerOnHigherTerm(t *testing.T) {
 }
 
 func TestCandidateBecomesFollowerInSameTerm(t *testing.T) {
-	node := NewNode("node1", nil)
+	node := newTestNode(t, "node1", nil)
 
 	term, err := node.startElection()
 	if err != nil {
@@ -222,7 +222,7 @@ func TestCandidateBecomesFollowerInSameTerm(t *testing.T) {
 }
 
 func TestBecomeFollowerRejectsStaleTerm(t *testing.T) {
-	node := NewNode("node1", nil)
+	node := newTestNode(t, "node1", nil)
 
 	_, err := node.startElection()
 	if err != nil {
@@ -268,7 +268,7 @@ func TestBecomeFollowerRejectsStaleTerm(t *testing.T) {
 }
 
 func TestLeaderCannotStartElection(t *testing.T) {
-	node := NewNode("node1", nil)
+	node := newTestNode(t, "node1", nil)
 
 	_, err := node.startElection()
 	if err != nil {
