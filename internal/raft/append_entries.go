@@ -1,5 +1,7 @@
 package raft
 
+import "fmt"
+
 func (n *Node) HandleAppendEntries(req AppendEntriesRequest) AppendEntriesResponse {
 	n.mu.Lock()
 
@@ -66,7 +68,9 @@ func (n *Node) handleAppendEntriesLocked(req AppendEntriesRequest) AppendEntries
 		}
 	}
 
-	n.mergeEntriesLocked(req.Entries)
+	if err := n.mergeEntriesLocked(req.Entries); err != nil {
+		return resp
+	}
 
 	if req.LeaderCommit > n.commitIndex {
 		lastLogIndex := n.lastLogIndexLocked()
@@ -91,23 +95,42 @@ func entriesAreContiguous(prevLogIndex uint64, entries []LogEntry) bool {
 	return true
 }
 
-func (n *Node) mergeEntriesLocked(entries []LogEntry) {
+func (n *Node) mergeEntriesLocked(entries []LogEntry) error {
+	merged := append([]LogEntry(nil), n.log...)
+	changed := false
+
 	for i, incomingEntry := range entries {
-		localEntry, exists := n.entryAtIndexLocked(incomingEntry.Index)
-		if exists {
+		entryOffset := incomingEntry.Index - 1
+		if entryOffset < uint64(len(merged)) {
+			localEntry := merged[entryOffset]
 			if localEntry.Term == incomingEntry.Term {
+				if localEntry.Command != incomingEntry.Command {
+					return fmt.Errorf("log entries at index %d have the same term but different commands", incomingEntry.Index)
+				}
 				continue
 			}
+			if incomingEntry.Index <= n.commitIndex {
+				return fmt.Errorf("refusing to overwrite committed log entry %d", incomingEntry.Index)
+			}
 
-			// The same index has a different term.
-			// Delete the conflicting entry and everything after it.
-			n.log = n.log[:incomingEntry.Index-1]
-			n.log = append(n.log, entries[i:]...)
-			return
+			merged = append(merged[:entryOffset], entries[i:]...)
+			changed = true
+			break
 		}
-		n.log = append(n.log, entries[i:]...)
-		return
+
+		merged = append(merged, entries[i:]...)
+		changed = true
+		break
 	}
+
+	if !changed {
+		return nil
+	}
+	if err := n.persistLogEntriesLocked(merged); err != nil {
+		return err
+	}
+	n.log = merged
+	return nil
 }
 
 func minUint64(a, b uint64) uint64 {

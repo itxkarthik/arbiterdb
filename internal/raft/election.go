@@ -34,7 +34,12 @@ func (n *Node) startElectionLocked() (uint64, error) {
 			ErrInvalidStateTransition,
 		)
 	}
-	n.currentTerm++
+	term := n.currentTerm + 1
+	if err := n.persistStateLocked(term, n.id); err != nil {
+		return n.currentTerm, err
+	}
+
+	n.currentTerm = term
 	n.state = StateCandidate
 	n.votedFor = n.id
 	n.leaderID = ""
@@ -44,7 +49,7 @@ func (n *Node) startElectionLocked() (uint64, error) {
 	n.replicationLocks = make(map[string]*sync.Mutex)
 
 	n.notifyProgressLocked()
-	
+
 	return n.currentTerm, nil
 }
 
@@ -97,10 +102,16 @@ func (n *Node) becomeFollowerLocked(term uint64) error {
 			n.currentTerm,
 		)
 	}
+	votedFor := n.votedFor
 	if term > n.currentTerm {
-		n.currentTerm = term
-		n.votedFor = ""
+		votedFor = ""
+		if err := n.persistStateLocked(term, votedFor); err != nil {
+			return err
+		}
 	}
+
+	n.currentTerm = term
+	n.votedFor = votedFor
 	n.state = StateFollower
 	n.leaderID = ""
 
@@ -109,7 +120,7 @@ func (n *Node) becomeFollowerLocked(term uint64) error {
 	n.replicationLocks = make(map[string]*sync.Mutex)
 
 	n.notifyProgressLocked()
-	
+
 	return nil
 }
 

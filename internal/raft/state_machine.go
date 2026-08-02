@@ -72,6 +72,13 @@ func (n *Node) applyCommittedEntries() error {
 			n.recordApplyError(err)
 			return err
 		}
+		if progressStorage, ok := n.storage.(appliedIndexStorage); ok {
+			if err := progressStorage.SaveAppliedIndex(entry.Index); err != nil {
+				n.mu.Unlock()
+				n.recordApplyError(fmt.Errorf("persist applied index %d: %w", entry.Index, err))
+				return n.LastApplyError()
+			}
+		}
 		n.lastApplied = entry.Index
 		n.applyErr = nil
 		n.notifyProgressLocked()

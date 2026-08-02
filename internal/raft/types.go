@@ -43,9 +43,9 @@ func (c CommandType) String() string {
 }
 
 type Command struct {
-	Type  CommandType
-	Key   string
-	Value string
+	Type  CommandType `json:"type"`
+	Key   string      `json:"key"`
+	Value string      `json:"value"`
 }
 
 func (c Command) Validate() error {
@@ -67,7 +67,7 @@ func (c Command) Validate() error {
 }
 
 type LogEntry struct {
-	Index   uint64
-	Term    uint64
-	Command Command
+	Index   uint64 `json:"index"`
+	Term    uint64 `json:"term"`
+	Command Command `json:"command"`
 }

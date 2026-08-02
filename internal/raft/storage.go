@@ -1,0 +1,239 @@
+package raft
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"sync"
+)
+
+var ErrStorageUnavailable = errors.New("Raft storage is not configured")
+
+type Storage interface {
+	SaveState(currentTerm uint64, votedFor string) error
+	SaveLog(entires []LogEntry) error
+	LoadState() (currentTerm uint64, votedFor string, err error)
+	LoadLog() ([]LogEntry, error)
+}
+
+type FileStorage struct {
+	mu        sync.Mutex
+	statePath string
+	logPath   string
+}
+
+func NewFileStorage(directory string) (*FileStorage, error) {
+	if err := os.MkdirAll(directory, 0o755); err != nil {
+		return nil, err
+	}
+	return &FileStorage{
+		statePath: filepath.Join(directory, "raft-state.json"),
+		logPath:   filepath.Join(directory, "raft-log.json"),
+	}, nil
+}
+
+type persistentState struct {
+	CurrentTerm uint64 `json:"current_term"`
+	VotedFor    string `json:"voted_for"`
+	LastApplied uint64 `json:"last_applied"`
+}
+
+type appliedIndexStorage interface {
+	SaveAppliedIndex(index uint64) error
+	LoadAppliedIndex() (uint64, error)
+}
+
+func writeFileAtomic(path string, data []byte) error {
+	tempPath := path + ".tmp"
+	file, err := os.OpenFile(tempPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := file.Write(data); err != nil {
+		_ = file.Close()
+		return err
+	}
+	if err := file.Sync(); err != nil {
+		_ = file.Close()
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tempPath, path); err != nil {
+		return err
+	}
+
+	directory, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer directory.Close()
+	return directory.Sync()
+}
+
+func (s *FileStorage) SaveState(currentTerm uint64, votedFor string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	state, err := s.loadPersistentStateLocked()
+	if err != nil {
+		return err
+	}
+	state.CurrentTerm = currentTerm
+	state.VotedFor = votedFor
+	return s.savePersistentStateLocked(state)
+}
+
+func (s *FileStorage) LoadState() (currentTerm uint64, votedFor string, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	state, err := s.loadPersistentStateLocked()
+	if err != nil {
+		return 0, "", err
+	}
+	return state.CurrentTerm, state.VotedFor, nil
+}
+
+func (s *FileStorage) SaveAppliedIndex(index uint64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	state, err := s.loadPersistentStateLocked()
+	if err != nil {
+		return err
+	}
+	state.LastApplied = index
+	return s.savePersistentStateLocked(state)
+}
+
+func (s *FileStorage) LoadAppliedIndex() (uint64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	state, err := s.loadPersistentStateLocked()
+	if err != nil {
+		return 0, err
+	}
+	return state.LastApplied, nil
+}
+
+func (s *FileStorage) loadPersistentStateLocked() (persistentState, error) {
+	data, err := os.ReadFile(s.statePath)
+	if errors.Is(err, os.ErrNotExist) {
+		return persistentState{}, nil
+	}
+	if err != nil {
+		return persistentState{}, err
+	}
+
+	var state persistentState
+	if err := json.Unmarshal(data, &state); err != nil {
+		return persistentState{}, err
+	}
+	return state, nil
+}
+
+func (s *FileStorage) savePersistentStateLocked(state persistentState) error {
+	data, err := json.Marshal(state)
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(s.statePath, data)
+}
+
+func (s *FileStorage) SaveLog(entries []LogEntry) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	data, err := json.Marshal(entries)
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(s.logPath, data)
+}
+
+func (s *FileStorage) LoadLog() ([]LogEntry, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	data, err := os.ReadFile(s.logPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return []LogEntry{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	var entries []LogEntry
+	if err := json.Unmarshal(data, &entries); err != nil {
+		return nil, err
+	}
+	return entries, nil
+}
+
+func (n *Node) persistStateLocked(currentTerm uint64, votedFor string) error {
+	if n.storage == nil {
+		return nil
+	}
+	return n.storage.SaveState(currentTerm, votedFor)
+}
+
+func (n *Node) persistLogEntriesLocked(entries []LogEntry) error {
+	if n.storage == nil {
+		return nil
+	}
+	return n.storage.SaveLog(append([]LogEntry(nil), entries...))
+}
+
+func (n *Node) SetStorage(storage Storage) error {
+	if storage == nil {
+		return ErrStorageUnavailable
+	}
+	currentTerm, votedFor, err := storage.LoadState()
+	if err != nil {
+		return err
+	}
+	logEntries, err := storage.LoadLog()
+	if err != nil {
+		return err
+	}
+	if err := validateLogEntries(logEntries); err != nil {
+		return err
+	}
+
+	var lastApplied uint64
+	if progressStorage, ok := storage.(appliedIndexStorage); ok {
+		lastApplied, err = progressStorage.LoadAppliedIndex()
+		if err != nil {
+			return err
+		}
+		if lastApplied > uint64(len(logEntries)) {
+			return errors.New("persisted last applied index exceeds Raft log")
+		}
+	}
+
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.storage = storage
+	n.currentTerm = currentTerm
+	n.votedFor = votedFor
+	n.log = append([]LogEntry(nil), logEntries...)
+	n.lastApplied = lastApplied
+	n.commitIndex = lastApplied
+	return nil
+}
+
+func validateLogEntries(entries []LogEntry) error {
+	for i, entry := range entries {
+		if entry.Index != uint64(i+1) {
+			return errors.New("persisted Raft log has non-contiguous indexes")
+		}
+		if err := entry.Command.Validate(); err != nil {
+			return err
+		}
+	}
+	return nil
+}

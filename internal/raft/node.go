@@ -5,8 +5,8 @@ import "sync"
 type Node struct {
 	mu sync.RWMutex
 
-	id    string
-	peers []string
+	id       string
+	peers    []string
 	leaderID string
 
 	state       State
@@ -20,15 +20,17 @@ type Node struct {
 	electionResetCh   chan struct{}
 	electionTimeoutFn electionTimeoutFunc
 
-	voteTransport VoteTransport
+	voteTransport          VoteTransport
 	appendEntriesTransport AppendEntriesTransport
 
-	nextIndex      map[string]uint64
-	matchIndex     map[string]uint64
+	nextIndex        map[string]uint64
+	matchIndex       map[string]uint64
 	replicationLocks map[string]*sync.Mutex
 
 	stateMachine StateMachine
-	applyMu sync.Mutex
+	storage      Storage
+
+	applyMu  sync.Mutex
 	applyErr error
 
 	progressCh chan struct{}
@@ -55,7 +57,7 @@ func newNodeWithElectionTimeout(id string, peers []string, timeoutFn electionTim
 		nextIndex:         make(map[string]uint64),
 		matchIndex:        make(map[string]uint64),
 		replicationLocks:  make(map[string]*sync.Mutex),
-		progressCh: 	   make(chan struct{}),
+		progressCh:        make(chan struct{}),
 	}
 }
 
@@ -87,7 +89,6 @@ func (n *Node) LeaderID() string {
 	defer n.mu.RUnlock()
 	return n.leaderID
 }
-
 
 func (n *Node) State() State {
 	n.mu.RLock()

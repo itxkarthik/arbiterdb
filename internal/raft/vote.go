@@ -44,9 +44,12 @@ func (n *Node) handleRequestVoteLocked(req RequestVoteRequest) RequestVoteRespon
 		return response
 	}
 
+	if err := n.persistStateLocked(n.currentTerm, req.CandidateID); err != nil {
+		return response
+	}
+
 	n.votedFor = req.CandidateID
 	response.VoteGranted = true
-
 	n.resetElectionTimer()
 	return response
 }

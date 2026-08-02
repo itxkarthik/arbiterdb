@@ -22,7 +22,12 @@ func (n *Node) appendEntryLocked(command Command) (LogEntry, error) {
 		Command: command,
 	}
 
-	n.log = append(n.log, entry)
+	entries := append(append([]LogEntry(nil), n.log...), entry)
+	if err := n.persistLogEntriesLocked(entries); err != nil {
+		return LogEntry{}, err
+	}
+
+	n.log = entries
 	return entry, nil
 }
 
