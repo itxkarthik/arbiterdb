@@ -12,7 +12,7 @@ func newTestRaftNode(t *testing.T, id string, peers []string) *raft.Node {
 	if err != nil {
 		t.Fatal(err)
 	}
-	node, err := raft.NewNode(id, peers, storage)
+	node, err := raft.NewNode(id, peers, storage, make(chan raft.ApplyMsg, 16))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -25,7 +25,7 @@ func newTestRaftNodeWithTransport(t *testing.T, id string, peers []string, trans
 	if err != nil {
 		t.Fatal(err)
 	}
-	node, err := raft.NewNodeWithRaftTransport(id, peers, storage, transport)
+	node, err := raft.NewNodeWithRaftTransport(id, peers, storage, transport, make(chan raft.ApplyMsg, 16))
 	if err != nil {
 		t.Fatal(err)
 	}

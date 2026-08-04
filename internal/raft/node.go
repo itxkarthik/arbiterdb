@@ -34,9 +34,11 @@ type Node struct {
 	applyErr error
 
 	progressCh chan struct{}
+	applyCh    chan ApplyMsg
+	applyCond  *sync.Cond
 }
 
-func NewNode(id string, peers []string, storage Storage) (*Node, error) {
+func NewNode(id string, peers []string, storage Storage, applyCh chan ApplyMsg) (*Node, error) {
 	if storage == nil {
 		return nil, ErrStorageUnavailable
 	}
@@ -45,6 +47,8 @@ func NewNode(id string, peers []string, storage Storage) (*Node, error) {
 	if err := node.SetStorage(storage); err != nil {
 		return nil, err
 	}
+	node.applyCh = applyCh
+	node.applyCond = sync.NewCond(&node.applyMu)
 	return node, nil
 }
 
@@ -69,8 +73,8 @@ func newNodeWithElectionTimeout(id string, peers []string, timeoutFn electionTim
 	}
 }
 
-func NewNodeWithVoteTransport(id string, peers []string, storage Storage, transport VoteTransport) (*Node, error) {
-	node, err := NewNode(id, peers, storage)
+func NewNodeWithVoteTransport(id string, peers []string, storage Storage, transport VoteTransport, applyCh chan ApplyMsg) (*Node, error) {
+	node, err := NewNode(id, peers, storage, applyCh)
 	if err != nil {
 		return nil, err
 	}
@@ -78,8 +82,8 @@ func NewNodeWithVoteTransport(id string, peers []string, storage Storage, transp
 	return node, nil
 }
 
-func NewNodeWithRaftTransport(id string, peers []string, storage Storage, transport RaftTransport) (*Node, error) {
-	node, err := NewNodeWithVoteTransport(id, peers, storage, transport)
+func NewNodeWithRaftTransport(id string, peers []string, storage Storage, transport RaftTransport, applyCh chan ApplyMsg) (*Node, error) {
+	node, err := NewNodeWithVoteTransport(id, peers, storage, transport, applyCh)
 	if err != nil {
 		return nil, err
 	}

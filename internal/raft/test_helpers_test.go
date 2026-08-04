@@ -12,6 +12,8 @@ type memoryStorage struct {
 	entries     []LogEntry
 }
 
+var applyCh = make(chan ApplyMsg, 64)
+
 func (s *memoryStorage) SaveState(currentTerm uint64, votedFor string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -41,7 +43,7 @@ func (s *memoryStorage) LoadLog() ([]LogEntry, error) {
 
 func newTestNode(t *testing.T, id string, peers []string) *Node {
 	t.Helper()
-	node, err := NewNode(id, peers, &memoryStorage{})
+	node, err := NewNode(id, peers, &memoryStorage{}, applyCh)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +52,7 @@ func newTestNode(t *testing.T, id string, peers []string) *Node {
 
 func newTestNodeWithVoteTransport(t *testing.T, id string, peers []string, transport VoteTransport) *Node {
 	t.Helper()
-	node, err := NewNodeWithVoteTransport(id, peers, &memoryStorage{}, transport)
+	node, err := NewNodeWithVoteTransport(id, peers, &memoryStorage{}, transport, applyCh)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +61,7 @@ func newTestNodeWithVoteTransport(t *testing.T, id string, peers []string, trans
 
 func newTestNodeWithRaftTransport(t *testing.T, id string, peers []string, transport RaftTransport) *Node {
 	t.Helper()
-	node, err := NewNodeWithRaftTransport(id, peers, &memoryStorage{}, transport)
+	node, err := NewNodeWithRaftTransport(id, peers, &memoryStorage{}, transport, applyCh)
 	if err != nil {
 		t.Fatal(err)
 	}

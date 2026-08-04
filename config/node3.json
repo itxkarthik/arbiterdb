@@ -1,0 +1,15 @@
+{
+  "node_id": "node3",
+  "address": "localhost:8082",
+  "peers": [
+    {
+      "id": "node1",
+      "address": "localhost:8080"
+    },
+    {
+      "id": "node2",
+      "address": "localhost:8081"
+    }
+  ],
+  "data_dir": "data/node3"
+}

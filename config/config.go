@@ -1,0 +1,74 @@
+// Package config loads and validates node configuration files.
+package config
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"strings"
+)
+
+// Peer identifies a Raft peer and the address at which it accepts RPCs.
+type Peer struct {
+	ID      string `json:"id"`
+	Address string `json:"address"`
+}
+
+// NodeConfig contains the runtime configuration for one ArbiterDB node.
+type NodeConfig struct {
+	NodeID  string `json:"node_id"`
+	Address string `json:"address"`
+	Peers   []Peer `json:"peers"`
+	DataDir string `json:"data_dir"`
+}
+
+// Load reads, decodes, and validates a node configuration file.
+func Load(path string) (*NodeConfig, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read config %q: %w", path, err)
+	}
+
+	var config NodeConfig
+	if err := json.Unmarshal(data, &config); err != nil {
+		return nil, fmt.Errorf("decode config %q: %w", path, err)
+	}
+
+	if err := config.Validate(); err != nil {
+		return nil, fmt.Errorf("validate config %q: %w", path, err)
+	}
+
+	return &config, nil
+}
+
+// Validate verifies that the configuration has the fields needed to start a node.
+func (c NodeConfig) Validate() error {
+	if strings.TrimSpace(c.NodeID) == "" {
+		return fmt.Errorf("node_id is required")
+	}
+	if strings.TrimSpace(c.Address) == "" {
+		return fmt.Errorf("address is required")
+	}
+	if strings.TrimSpace(c.DataDir) == "" {
+		return fmt.Errorf("data_dir is required")
+	}
+
+	peerIDs := make(map[string]struct{}, len(c.Peers))
+	for _, peer := range c.Peers {
+		if strings.TrimSpace(peer.ID) == "" {
+			return fmt.Errorf("peer id is required")
+		}
+		if strings.TrimSpace(peer.Address) == "" {
+			return fmt.Errorf("peer %q address is required", peer.ID)
+		}
+		if peer.ID == c.NodeID {
+			return fmt.Errorf("node %q cannot be its own peer", c.NodeID)
+		}
+		if _, exists := peerIDs[peer.ID]; exists {
+			return fmt.Errorf("duplicate peer id %q", peer.ID)
+		}
+		peerIDs[peer.ID] = struct{}{}
+	}
+
+	return nil
+}

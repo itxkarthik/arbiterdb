@@ -37,7 +37,8 @@ func main() {
 	if err != nil {
 		log.Fatal("failed to create Raft storage: ", err)
 	}
-	raftNode, err := raft.NewNodeWithRaftTransport(nodeID, peerAddresses, storage, raftTransport)
+	applyCh := make(chan raft.ApplyMsg, 128)
+	raftNode, err := raft.NewNodeWithRaftTransport(nodeID, peerAddresses, storage, raftTransport, applyCh)
 	if err != nil {
 		log.Fatal("failed to restore Raft storage: ", err)
 	}

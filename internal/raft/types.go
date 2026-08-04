@@ -71,3 +71,9 @@ type LogEntry struct {
 	Term    uint64 `json:"term"`
 	Command Command `json:"command"`
 }
+
+type ApplyMsg struct {
+	Index   uint64
+	Term    uint64
+	Command Command
+}
