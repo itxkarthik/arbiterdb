@@ -2,17 +2,17 @@ package raft
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"sync"
 	"testing"
 	"time"
-	"errors"
-	"sync"
-	"fmt"
 )
 
 func TestProposalWaitsForDelayedMajority(
 	t *testing.T,
 ) {
-	node := newTestNode(t, 
+	node := newTestNode(t,
 		"node1",
 		[]string{"node2", "node3"},
 	)
@@ -148,9 +148,7 @@ func TestProposalWaitsUntilEntryIsApplied(
 
 	node := newTestNode(t, "node1", nil)
 
-	if err := node.SetStateMachine(machine); err != nil {
-		t.Fatal(err)
-	}
+	startTestApplication(t, node, machine)
 
 	if _, err := node.startElection(); err != nil {
 		t.Fatal(err)
@@ -312,9 +310,7 @@ func TestConcurrentProposalsApplyInLogOrder(
 	machine := &recordingStateMachine{}
 	node := newTestNode(t, "node1", nil)
 
-	if err := node.SetStateMachine(machine); err != nil {
-		t.Fatal(err)
-	}
+	startTestApplication(t, node, machine)
 
 	if _, err := node.startElection(); err != nil {
 		t.Fatal(err)

@@ -7,9 +7,9 @@ import (
 )
 
 var (
-	ErrNotLeader     = errors.New("node is not the leader")
-	ErrNotCommitted  = errors.New("entry was not committed")
-	ErrNotApplied    = errors.New("entry was committed but not applied")
+	ErrNotLeader    = errors.New("node is not the leader")
+	ErrNotCommitted = errors.New("entry was not committed")
+	ErrNotApplied   = errors.New("entry was committed but not applied")
 )
 
 func (n *Node) Propose(ctx context.Context, command Command) (LogEntry, error) {
@@ -45,11 +45,6 @@ func (n *Node) Propose(ctx context.Context, command Command) (LogEntry, error) {
 	n.advanceCommitIndexLocked()
 
 	n.mu.Unlock()
-
-	// Apply immediately if the proposal was committed in a single node clusrer
-	if err := n.applyCommittedEntries(); err != nil {
-		return entry, err
-	}
 
 	// Trigger replication immediately. Propose does not wait for every peer RPC directly.
 	go n.replicateToAll(ctx)

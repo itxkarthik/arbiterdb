@@ -53,7 +53,6 @@ func (n *Node) replicateToPeer(ctx context.Context, peer string) {
 		}
 		stop := n.processAppendEntriesResponse(peer, term, req, resp)
 		if stop {
-			_ = n.applyCommittedEntries()
 			return
 		}
 	}
@@ -96,11 +95,11 @@ func (n *Node) buildAppendEntriesRequest(peer string) (AppendEntriesRequest, App
 	}
 
 	return AppendEntriesRequest{
-		Term: term,
-		LeaderID: n.id,
+		Term:         term,
+		LeaderID:     n.id,
 		PrevLogIndex: prevLogIndex,
-		PrevLogTerm: prevLogTerm,
-		Entries: entries,
+		PrevLogTerm:  prevLogTerm,
+		Entries:      entries,
 		LeaderCommit: n.commitIndex,
 	}, n.appendEntriesTransport, term, true
 }

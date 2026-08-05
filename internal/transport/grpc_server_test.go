@@ -31,16 +31,27 @@ func newTestGRPCServer(
 		walLog,
 	)
 
-	node := newTestRaftNodeWithTransport(t, "node1", nil, nil)
-
-	if err := node.SetStateMachine(machine); err != nil {
-		t.Fatal(err)
-	}
+	node, applyCh, appliedCh := newTestRaftNodeChannels(t, "node1", nil, nil)
 
 	ctx, cancel := context.WithCancel(
 		context.Background(),
 	)
 
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case msg := <-applyCh:
+				err := machine.Apply(msg.Command)
+				select {
+				case <-ctx.Done():
+					return
+				case appliedCh <- raft.AppliedMsg{Index: msg.Index, Term: msg.Term, Err: err}:
+				}
+			}
+		}
+	}()
 	go node.Run(ctx)
 
 	t.Cleanup(cancel)

@@ -67,8 +67,8 @@ func (c Command) Validate() error {
 }
 
 type LogEntry struct {
-	Index   uint64 `json:"index"`
-	Term    uint64 `json:"term"`
+	Index   uint64  `json:"index"`
+	Term    uint64  `json:"term"`
 	Command Command `json:"command"`
 }
 
@@ -76,4 +76,11 @@ type ApplyMsg struct {
 	Index   uint64
 	Term    uint64
 	Command Command
+}
+
+// AppliedMsg acknowledges the result of applying an ApplyMsg to the state machine.
+type AppliedMsg struct {
+	Index uint64
+	Term  uint64
+	Err   error
 }

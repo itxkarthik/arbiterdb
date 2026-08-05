@@ -27,20 +27,21 @@ type Node struct {
 	matchIndex       map[string]uint64
 	replicationLocks map[string]*sync.Mutex
 
-	stateMachine StateMachine
-	storage      Storage
+	storage Storage
 
-	applyMu  sync.Mutex
 	applyErr error
 
 	progressCh chan struct{}
 	applyCh    chan ApplyMsg
-	applyCond  *sync.Cond
+	appliedCh  chan AppliedMsg
 }
 
-func NewNode(id string, peers []string, storage Storage, applyCh chan ApplyMsg) (*Node, error) {
+func NewNode(id string, peers []string, storage Storage, applyCh chan ApplyMsg, appliedCh chan AppliedMsg) (*Node, error) {
 	if storage == nil {
 		return nil, ErrStorageUnavailable
+	}
+	if applyCh == nil || appliedCh == nil {
+		return nil, ErrApplyChannelUnavailable
 	}
 
 	node := newNodeWithElectionTimeout(id, peers, randomElectionTimeout)
@@ -48,7 +49,7 @@ func NewNode(id string, peers []string, storage Storage, applyCh chan ApplyMsg) 
 		return nil, err
 	}
 	node.applyCh = applyCh
-	node.applyCond = sync.NewCond(&node.applyMu)
+	node.appliedCh = appliedCh
 	return node, nil
 }
 
@@ -73,8 +74,8 @@ func newNodeWithElectionTimeout(id string, peers []string, timeoutFn electionTim
 	}
 }
 
-func NewNodeWithVoteTransport(id string, peers []string, storage Storage, transport VoteTransport, applyCh chan ApplyMsg) (*Node, error) {
-	node, err := NewNode(id, peers, storage, applyCh)
+func NewNodeWithVoteTransport(id string, peers []string, storage Storage, transport VoteTransport, applyCh chan ApplyMsg, appliedCh chan AppliedMsg) (*Node, error) {
+	node, err := NewNode(id, peers, storage, applyCh, appliedCh)
 	if err != nil {
 		return nil, err
 	}
@@ -82,8 +83,8 @@ func NewNodeWithVoteTransport(id string, peers []string, storage Storage, transp
 	return node, nil
 }
 
-func NewNodeWithRaftTransport(id string, peers []string, storage Storage, transport RaftTransport, applyCh chan ApplyMsg) (*Node, error) {
-	node, err := NewNodeWithVoteTransport(id, peers, storage, transport, applyCh)
+func NewNodeWithRaftTransport(id string, peers []string, storage Storage, transport RaftTransport, applyCh chan ApplyMsg, appliedCh chan AppliedMsg) (*Node, error) {
+	node, err := NewNodeWithVoteTransport(id, peers, storage, transport, applyCh, appliedCh)
 	if err != nil {
 		return nil, err
 	}

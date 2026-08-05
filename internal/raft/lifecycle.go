@@ -16,5 +16,9 @@ func (n *Node) Run(ctx context.Context){
 		n.runHeartbeatLoop(ctx)
 	})
 
+	wg.Go(func() {
+		n.runApplyLoop(ctx)
+	})
+
 	wg.Wait()
 }

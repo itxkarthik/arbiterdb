@@ -1,32 +1,86 @@
 package raft
 
-func (n *Node) runApplyLoop() {
-	for {
-		n.mu.Lock()
+import (
+	"context"
+	"errors"
+	"fmt"
+)
 
-		for n.lastApplied >= n.commitIndex {
-			n.applyCond.Wait()
+var ErrApplyChannelUnavailable = errors.New("Raft apply channels are not configured")
+
+// runApplyLoop delivers committed entries in log order and advances lastApplied
+// only after the application acknowledges durable application.
+func (n *Node) runApplyLoop(ctx context.Context) {
+	for {
+		n.mu.RLock()
+		if n.lastApplied >= n.commitIndex {
+			progressCh := n.progressCh
+			n.mu.RUnlock()
+
+			select {
+			case <-ctx.Done():
+				return
+			case <-progressCh:
+				continue
+			}
 		}
+
 		nextIndex := n.lastApplied + 1
 		entry, ok := n.entryAtIndexLocked(nextIndex)
+		n.mu.RUnlock()
 		if !ok {
-			n.mu.Unlock()
-			continue
+			n.recordApplyError(fmt.Errorf("committed log entry %d does not exist", nextIndex))
+			return
 		}
-		msg := ApplyMsg {
-			Index:   entry.Index,
-			Term:    entry.Term,
-			Command: entry.Command,
+
+		msg := ApplyMsg{Index: entry.Index, Term: entry.Term, Command: entry.Command}
+		select {
+		case <-ctx.Done():
+			return
+		case n.applyCh <- msg:
 		}
-		n.mu.Unlock()
-		n.applyCh <- msg
+
+		var applied AppliedMsg
+		select {
+		case <-ctx.Done():
+			return
+		case ack, ok := <-n.appliedCh:
+			if !ok {
+				n.recordApplyError(errors.New("Raft applied channel was closed"))
+				return
+			}
+			applied = ack
+		}
+
+		if applied.Index != entry.Index || applied.Term != entry.Term {
+			n.recordApplyError(fmt.Errorf(
+				"unexpected apply acknowledgement: got index %d term %d, want index %d term %d",
+				applied.Index, applied.Term, entry.Index, entry.Term,
+			))
+			return
+		}
+		if applied.Err != nil {
+			n.recordApplyError(fmt.Errorf("apply committed entry %d: %w", entry.Index, applied.Err))
+			return
+		}
 
 		n.mu.Lock()
-
-		if n.lastApplied < nextIndex {
-			n.lastApplied = nextIndex
+		if n.lastApplied+1 != entry.Index {
+			n.mu.Unlock()
+			n.recordApplyError(fmt.Errorf("invalid apply order: last applied %d, entry index %d", n.lastApplied, entry.Index))
+			return
 		}
-		
+		if progressStorage, ok := n.storage.(appliedIndexStorage); ok {
+			if err := progressStorage.SaveAppliedIndex(entry.Index); err != nil {
+				n.applyErr = fmt.Errorf("persist applied index %d: %w", entry.Index, err)
+				n.notifyProgressLocked()
+				n.mu.Unlock()
+				return
+			}
+		}
+		n.lastApplied = entry.Index
+		n.applyErr = nil
+		n.notifyProgressLocked()
 		n.mu.Unlock()
 	}
 }

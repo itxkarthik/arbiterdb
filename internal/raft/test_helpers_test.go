@@ -12,8 +12,6 @@ type memoryStorage struct {
 	entries     []LogEntry
 }
 
-var applyCh = make(chan ApplyMsg, 64)
-
 func (s *memoryStorage) SaveState(currentTerm uint64, votedFor string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -43,7 +41,7 @@ func (s *memoryStorage) LoadLog() ([]LogEntry, error) {
 
 func newTestNode(t *testing.T, id string, peers []string) *Node {
 	t.Helper()
-	node, err := NewNode(id, peers, &memoryStorage{}, applyCh)
+	node, err := NewNode(id, peers, &memoryStorage{}, make(chan ApplyMsg, 64), make(chan AppliedMsg, 64))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +50,7 @@ func newTestNode(t *testing.T, id string, peers []string) *Node {
 
 func newTestNodeWithVoteTransport(t *testing.T, id string, peers []string, transport VoteTransport) *Node {
 	t.Helper()
-	node, err := NewNodeWithVoteTransport(id, peers, &memoryStorage{}, transport, applyCh)
+	node, err := NewNodeWithVoteTransport(id, peers, &memoryStorage{}, transport, make(chan ApplyMsg, 64), make(chan AppliedMsg, 64))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +59,7 @@ func newTestNodeWithVoteTransport(t *testing.T, id string, peers []string, trans
 
 func newTestNodeWithRaftTransport(t *testing.T, id string, peers []string, transport RaftTransport) *Node {
 	t.Helper()
-	node, err := NewNodeWithRaftTransport(id, peers, &memoryStorage{}, transport, applyCh)
+	node, err := NewNodeWithRaftTransport(id, peers, &memoryStorage{}, transport, make(chan ApplyMsg, 64), make(chan AppliedMsg, 64))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,5 +72,28 @@ func newTestNodeWithElectionTimeout(t *testing.T, id string, peers []string, tim
 	if err := node.SetStorage(&memoryStorage{}); err != nil {
 		t.Fatal(err)
 	}
+	node.applyCh = make(chan ApplyMsg, 64)
+	node.appliedCh = make(chan AppliedMsg, 64)
 	return node
+}
+
+func startTestApplication(t *testing.T, node *Node, machine StateMachine) {
+	t.Helper()
+	ctx := t.Context()
+	go node.runApplyLoop(ctx)
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case msg := <-node.applyCh:
+				err := machine.Apply(msg.Command)
+				select {
+				case <-ctx.Done():
+					return
+				case node.appliedCh <- AppliedMsg{Index: msg.Index, Term: msg.Term, Err: err}:
+				}
+			}
+		}
+	}()
 }

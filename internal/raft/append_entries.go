@@ -4,18 +4,9 @@ import "fmt"
 
 func (n *Node) HandleAppendEntries(req AppendEntriesRequest) AppendEntriesResponse {
 	n.mu.Lock()
+	defer n.mu.Unlock()
 
-	resp := n.handleAppendEntriesLocked(req)
-
-	shouldApply := resp.Success && n.lastApplied < n.commitIndex
-
-	n.mu.Unlock()
-
-	if shouldApply {
-		_ = n.applyCommittedEntries()
-	}
-
-	return resp
+	return n.handleAppendEntriesLocked(req)
 }
 
 func (n *Node) handleAppendEntriesLocked(req AppendEntriesRequest) AppendEntriesResponse {
@@ -74,8 +65,11 @@ func (n *Node) handleAppendEntriesLocked(req AppendEntriesRequest) AppendEntries
 
 	if req.LeaderCommit > n.commitIndex {
 		lastLogIndex := n.lastLogIndexLocked()
-
-		n.commitIndex = minUint64(req.LeaderCommit, lastLogIndex)
+		newCommitIndex := minUint64(req.LeaderCommit, lastLogIndex)
+		if newCommitIndex > n.commitIndex {
+			n.commitIndex = newCommitIndex
+			n.notifyProgressLocked()
+		}
 	}
 	resp.Term = n.currentTerm
 	resp.Success = true

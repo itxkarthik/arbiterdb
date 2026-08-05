@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 	"sync"
-	"time"	
 	"testing"
+	"time"
 )
 
 type noopStateMachine struct{}
@@ -26,9 +26,7 @@ func attachTestStateMachine(
 ) {
 	t.Helper()
 
-	if err := node.SetStateMachine(noopStateMachine{}); err != nil {
-		t.Fatalf("failed to set state machine: %v", err)
-	}
+	startTestApplication(t, node, noopStateMachine{})
 }
 
 func (f appendEntriesTransportFunc) AppendEntries(
@@ -42,7 +40,7 @@ func (f appendEntriesTransportFunc) AppendEntries(
 func TestBecomeLeaderInitializesReplicationState(
 	t *testing.T,
 ) {
-	node := newTestNode(t, 
+	node := newTestNode(t,
 		"node1",
 		[]string{"node2", "node3"},
 	)
@@ -133,17 +131,17 @@ func TestSingleNodeProposalCommitsImmediately(
 		)
 	}
 	if node.LastApplied() != 1 {
-			t.Fatalf(
-				"expected last applied index 1, got %d",
-				node.LastApplied(),
-			)
-		}
+		t.Fatalf(
+			"expected last applied index 1, got %d",
+			node.LastApplied(),
+		)
+	}
 }
 
 func TestProposalCommitsAfterMajorityReplication(
 	t *testing.T,
 ) {
-	node := newTestNode(t, 
+	node := newTestNode(t,
 		"node1",
 		[]string{"node2", "node3"},
 	)
@@ -229,7 +227,7 @@ func TestProposalCommitsAfterMajorityReplication(
 func TestProposalTimesOutWithoutMajority(
 	t *testing.T,
 ) {
-	node := newTestNode(t, 
+	node := newTestNode(t,
 		"node1",
 		[]string{"node2", "node3"},
 	)
@@ -305,7 +303,7 @@ func TestProposalTimesOutWithoutMajority(
 func TestReplicationDecrementsNextIndexAndRetries(
 	t *testing.T,
 ) {
-	node := newTestNode(t, 
+	node := newTestNode(t,
 		"node1",
 		[]string{"node2"},
 	)
@@ -414,7 +412,7 @@ func TestReplicationDecrementsNextIndexAndRetries(
 func TestLeaderDoesNotCommitOldTermEntryDirectly(
 	t *testing.T,
 ) {
-	node := newTestNode(t, 
+	node := newTestNode(t,
 		"node1",
 		[]string{"node2", "node3"},
 	)
@@ -484,7 +482,7 @@ func TestLeaderDoesNotCommitOldTermEntryDirectly(
 func TestReplicationStepsDownOnHigherTerm(
 	t *testing.T,
 ) {
-	node := newTestNode(t, 
+	node := newTestNode(t,
 		"node1",
 		[]string{"node2"},
 	)

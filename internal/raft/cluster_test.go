@@ -155,6 +155,7 @@ func TestThreeNodeClusterReplicatesAndAppliesWrite(
 			)
 		}
 
+		waitForApplied(t, node, entry.Index)
 		if node.LastApplied() != entry.Index {
 			t.Fatalf(
 				"%s: expected lastApplied %d, got %d",
@@ -242,6 +243,7 @@ func TestOfflineFollowerCatchesUp(
 	leader.replicateToPeer(ctx, "node3")
 
 	node3 := cluster.Node("node3")
+	waitForApplied(t, node3, 2)
 
 	if len(node3.LogEntries()) != 2 {
 		t.Fatalf(
@@ -361,6 +363,7 @@ func TestClusterElectsNewLeaderAfterFailure(
 		ctx,
 		"node1",
 	)
+	waitForApplied(t, firstLeader, 2)
 
 	if firstLeader.State() != StateFollower {
 		t.Fatalf(

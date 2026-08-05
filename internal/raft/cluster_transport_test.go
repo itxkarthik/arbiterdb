@@ -45,9 +45,7 @@ func newTestCluster(t *testing.T, nodeIDs ...string) *testCluster {
 		machine := newTestKVStateMachine()
 
 		node := newTestNodeWithRaftTransport(t, nodeID, peers, cluster)
-		if err := node.SetStateMachine(machine); err != nil {
-			panic(err)
-		}
+		startTestApplication(t, node, machine)
 		cluster.nodes[nodeID] = node
 		cluster.machines[nodeID] = machine
 		cluster.online[nodeID] = true

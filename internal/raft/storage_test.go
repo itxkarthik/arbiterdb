@@ -97,18 +97,15 @@ func TestStorageRestoresAppliedIndex(t *testing.T) {
 	if err := node.SetStorage(storage); err != nil {
 		t.Fatal(err)
 	}
-	if err := node.SetStateMachine(&recordingStateMachine{}); err != nil {
-		t.Fatal(err)
-	}
+	startTestApplication(t, node, &recordingStateMachine{})
 	if _, err := node.appendEntry(Command{Type: CommandPut, Key: "key", Value: "value"}); err != nil {
 		t.Fatal(err)
 	}
 	node.mu.Lock()
 	node.commitIndex = 1
+	node.notifyProgressLocked()
 	node.mu.Unlock()
-	if err := node.applyCommittedEntries(); err != nil {
-		t.Fatal(err)
-	}
+	waitForApplied(t, node, 1)
 
 	restarted := newTestNode(t, "node1", nil)
 	if err := restarted.SetStorage(storage); err != nil {

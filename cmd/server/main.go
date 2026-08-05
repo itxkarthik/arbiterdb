@@ -38,14 +38,27 @@ func main() {
 		log.Fatal("failed to create Raft storage: ", err)
 	}
 	applyCh := make(chan raft.ApplyMsg, 128)
-	raftNode, err := raft.NewNodeWithRaftTransport(nodeID, peerAddresses, storage, raftTransport, applyCh)
+	appliedCh := make(chan raft.AppliedMsg, 128)
+	raftNode, err := raft.NewNodeWithRaftTransport(nodeID, peerAddresses, storage, raftTransport, applyCh, appliedCh)
 	if err != nil {
 		log.Fatal("failed to restore Raft storage: ", err)
 	}
 
-	if err := raftNode.SetStateMachine(machine); err != nil {
-		log.Fatal("failed to set state machine: ", err)
-	}
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case msg := <-applyCh:
+				err := machine.Apply(msg.Command)
+				select {
+				case <-ctx.Done():
+					return
+				case appliedCh <- raft.AppliedMsg{Index: msg.Index, Term: msg.Term, Err: err}:
+				}
+			}
+		}
+	}()
 
 	kvServer := transport.NewGRPCServer(store, raftNode)
 	raftService := transport.NewRaftGRPCServer(raftNode)

@@ -103,7 +103,7 @@ func (s *GRPCServer) Delete(ctx context.Context, req *api.DeleteRequest) (*api.D
 		ctx,
 		raft.Command{
 			Type: raft.CommandDelete,
-			Key: req.GetKey(),
+			Key:  req.GetKey(),
 		},
 	)
 	if err != nil {
@@ -146,11 +146,7 @@ func raftProposalStatus(err error) error {
 			codes.Internal,
 			err.Error(),
 		)
-	case errors.Is(err, raft.ErrStateMachineUnavailable):
-		return status.Error(
-			codes.FailedPrecondition,
-			err.Error(),
-		)
+
 	case errors.Is(err, context.DeadlineExceeded):
 		return status.Error(
 			codes.DeadlineExceeded,
