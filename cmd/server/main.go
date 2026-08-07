@@ -56,8 +56,10 @@ func run(cfg config.NodeConfig) error {
 		return fmt.Errorf("create Raft storage: %w", err)
 	}
 	peers := make([]string, 0, len(cfg.Peers))
+	leaderAddresses := map[string]string{cfg.NodeID: cfg.Address}
 	for _, peer := range cfg.Peers {
 		peers = append(peers, peer.Address)
+		leaderAddresses[peer.ID] = peer.Address
 	}
 
 	applyCh := make(chan raft.ApplyMsg, 128)
@@ -68,6 +70,7 @@ func run(cfg config.NodeConfig) error {
 	if err != nil {
 		return fmt.Errorf("create Raft node: %w", err)
 	}
+	node.SetLeaderAddresses(leaderAddresses)
 
 	go runStateMachine(ctx, machine, applyCh, appliedCh)
 

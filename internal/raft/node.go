@@ -27,7 +27,8 @@ type Node struct {
 	matchIndex       map[string]uint64
 	replicationLocks map[string]*sync.Mutex
 
-	storage Storage
+	storage         Storage
+	leaderAddresses map[string]string
 
 	applyErr error
 
@@ -71,6 +72,7 @@ func newNodeWithElectionTimeout(id string, peers []string, timeoutFn electionTim
 		matchIndex:        make(map[string]uint64),
 		replicationLocks:  make(map[string]*sync.Mutex),
 		progressCh:        make(chan struct{}),
+		leaderAddresses:   make(map[string]string),
 	}
 }
 
@@ -106,6 +108,19 @@ func (n *Node) LeaderID() string {
 	n.mu.RLock()
 	defer n.mu.RUnlock()
 	return n.leaderID
+}
+
+func (n *Node) SetLeaderAddresses(addresses map[string]string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.leaderAddresses = make(map[string]string, len(addresses))
+	for id, address := range addresses {
+		n.leaderAddresses[id] = address
+	}
+}
+
+func (n *Node) leaderAddressLocked() string {
+	return n.leaderAddresses[n.leaderID]
 }
 
 func (n *Node) State() State {

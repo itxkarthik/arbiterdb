@@ -12,6 +12,23 @@ var (
 	ErrNotApplied   = errors.New("entry was committed but not applied")
 )
 
+type NotLeaderError struct {
+	LeaderID      string
+	LeaderAddress string
+}
+
+func (e *NotLeaderError) Error() string {
+	if e.LeaderID == "" {
+		return "node is not the leader; leader unknown"
+	}
+	if e.LeaderAddress == "" {
+		return fmt.Sprintf("node is not the leader; leader=%s", e.LeaderID)
+	}
+	return fmt.Sprintf("node is not the leader; leader=%s address=%s", e.LeaderID, e.LeaderAddress)
+}
+
+func (e *NotLeaderError) Unwrap() error { return ErrNotLeader }
+
 func (n *Node) Propose(ctx context.Context, command Command) (LogEntry, error) {
 	if ctx == nil {
 		return LogEntry{}, fmt.Errorf("proposal context cannot be nil")
@@ -20,17 +37,13 @@ func (n *Node) Propose(ctx context.Context, command Command) (LogEntry, error) {
 	if err := ctx.Err(); err != nil {
 		return LogEntry{}, fmt.Errorf("proposal context error: %w", err)
 	}
-	
+
 	n.mu.Lock()
 
 	if n.state != StateLeader {
-		leaderID := n.leaderID
+		err := &NotLeaderError{LeaderID: n.leaderID, LeaderAddress: n.leaderAddressLocked()}
 		n.mu.Unlock()
-
-		if leaderID != "" {
-			return LogEntry{}, fmt.Errorf("%w: current leader is %s", ErrNotLeader, leaderID)
-		}
-		return LogEntry{}, ErrNotLeader
+		return LogEntry{}, err
 	}
 
 	proposalTerm := n.currentTerm
@@ -52,6 +65,6 @@ func (n *Node) Propose(ctx context.Context, command Command) (LogEntry, error) {
 	if err := n.waitForEntryApplied(ctx, entry.Index, proposalTerm); err != nil {
 		return entry, err
 	}
-	
+
 	return entry, nil
 }

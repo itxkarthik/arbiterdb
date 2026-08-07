@@ -8,7 +8,9 @@ import (
 	"github.com/itxkarthik/arbiterdb/api"
 	"github.com/itxkarthik/arbiterdb/internal/kv"
 	"github.com/itxkarthik/arbiterdb/internal/raft"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
 
@@ -53,7 +55,7 @@ func (s *GRPCServer) Put(ctx context.Context, req *api.PutRequest) (*api.PutResp
 		},
 	)
 	if err != nil {
-		return nil, raftProposalStatus(err)
+		return nil, raftProposalStatus(ctx, err)
 	}
 	return &api.PutResponse{Success: true}, nil
 }
@@ -76,7 +78,7 @@ func (s *GRPCServer) Get(_ context.Context, req *api.GetRequest) (*api.GetRespon
 			"KV store is not configured",
 		)
 	}
-	
+
 	value, exists := s.store.Get(req.GetKey())
 
 	return &api.GetResponse{Value: value, Exists: exists}, nil
@@ -107,7 +109,7 @@ func (s *GRPCServer) Delete(ctx context.Context, req *api.DeleteRequest) (*api.D
 		},
 	)
 	if err != nil {
-		return nil, raftProposalStatus(err)
+		return nil, raftProposalStatus(ctx, err)
 	}
 	return &api.DeleteResponse{Success: true}, nil
 }
@@ -129,13 +131,17 @@ func validateKey(key string) error {
 	return nil
 }
 
-func raftProposalStatus(err error) error {
+func raftProposalStatus(ctx context.Context, err error) error {
+	var notLeader *raft.NotLeaderError
+	if errors.As(err, &notLeader) {
+		_ = grpc.SetHeader(ctx, metadata.Pairs(
+			"arbiterdb-error", "not-leader",
+			"arbiterdb-leader-id", notLeader.LeaderID,
+			"arbiterdb-leader-address", notLeader.LeaderAddress,
+		))
+		return status.Error(codes.FailedPrecondition, notLeader.Error())
+	}
 	switch {
-	case errors.Is(err, raft.ErrNotLeader):
-		return status.Error(
-			codes.FailedPrecondition,
-			err.Error(),
-		)
 	case errors.Is(err, raft.ErrNotCommitted):
 		return status.Error(
 			codes.Unavailable,
