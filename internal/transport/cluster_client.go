@@ -1,0 +1,201 @@
+package transport
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/itxkarthik/arbiterdb/api"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
+)
+
+var (
+	ErrNoClusterAddresses = errors.New("no cluster addresses configured")
+	ErrLeaderUnavailable  = errors.New("leader is unavailable")
+)
+
+type ClusterClient struct {
+	mu sync.Mutex
+
+	addresses     []string
+	leaderAddress string
+	connections   map[string]*grpc.ClientConn
+	clients       map[string]api.KVServiceClient
+}
+
+func NewClusterClient(addresses []string) (*ClusterClient, error) {
+	if len(addresses) == 0 {
+		return nil, ErrNoClusterAddresses
+	}
+	return &ClusterClient{
+		addresses:   append([]string(nil), addresses...),
+		connections: make(map[string]*grpc.ClientConn),
+		clients:     make(map[string]api.KVServiceClient),
+	}, nil
+}
+
+func (c *ClusterClient) Close() error {
+	c.mu.Lock()
+	connections := c.connections
+	c.connections = make(map[string]*grpc.ClientConn)
+	c.clients = make(map[string]api.KVServiceClient)
+	c.mu.Unlock()
+
+	var errs []error
+	for _, connection := range connections {
+		if err := connection.Close(); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (c *ClusterClient) Put(ctx context.Context, key, value string) (bool, error) {
+	var success bool
+	err := c.executeWrite(ctx, func(ctx context.Context, client api.KVServiceClient, options ...grpc.CallOption) error {
+		response, err := client.Put(ctx, &api.PutRequest{Key: key, Value: value}, options...)
+		if err == nil {
+			success = response.GetSuccess()
+		}
+		return err
+	})
+	return success, err
+}
+
+func (c *ClusterClient) Delete(ctx context.Context, key string) (bool, error) {
+	var success bool
+	err := c.executeWrite(ctx, func(ctx context.Context, client api.KVServiceClient, options ...grpc.CallOption) error {
+		response, err := client.Delete(ctx, &api.DeleteRequest{Key: key}, options...)
+		if err == nil {
+			success = response.GetSuccess()
+		}
+		return err
+	})
+	return success, err
+}
+
+type writeOperation func(context.Context, api.KVServiceClient, ...grpc.CallOption) error
+
+func (c *ClusterClient) executeWrite(ctx context.Context, operation writeOperation) error {
+	attempted := make(map[string]bool)
+	target := c.initialTarget()
+	maxAttempts := len(c.addresses) + 2
+
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if target == "" || attempted[target] {
+			target = c.nextUntried(attempted)
+			if target == "" {
+				return ErrLeaderUnavailable
+			}
+		}
+		attempted[target] = true
+
+		client, err := c.clientFor(target)
+		if err == nil {
+			var headers metadata.MD
+			err = operation(ctx, client, grpc.Header(&headers))
+			if err == nil {
+				c.setLeader(target)
+				return nil
+			}
+			if leader, hinted := leaderHint(err, headers); hinted && leader != "" {
+				c.setLeader(leader)
+				target = leader
+				attempted[leader] = false
+			} else if !retryable(err) {
+				return err
+			} else {
+				target = ""
+			}
+		}
+
+		if err := waitRetry(ctx, retryDelay(attempt)); err != nil {
+			return err
+		}
+	}
+	return fmt.Errorf("%w after %d attempts", ErrLeaderUnavailable, maxAttempts)
+}
+
+func (c *ClusterClient) clientFor(address string) (api.KVServiceClient, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if client := c.clients[address]; client != nil {
+		return client, nil
+	}
+	connection, err := grpc.NewClient(address, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		return nil, err
+	}
+	client := api.NewKVServiceClient(connection)
+	c.connections[address] = connection
+	c.clients[address] = client
+	return client, nil
+}
+
+func (c *ClusterClient) initialTarget() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.leaderAddress != "" {
+		return c.leaderAddress
+	}
+	return c.addresses[0]
+}
+func (c *ClusterClient) setLeader(address string) {
+	c.mu.Lock()
+	c.leaderAddress = address
+	c.mu.Unlock()
+}
+func (c *ClusterClient) nextUntried(attempted map[string]bool) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, address := range c.addresses {
+		if !attempted[address] {
+			return address
+		}
+	}
+	return ""
+}
+
+func leaderHint(err error, headers metadata.MD) (string, bool) {
+	if status.Code(err) != codes.FailedPrecondition {
+		return "", false
+	}
+	kind := headers.Get("arbiterdb-error")
+	if len(kind) == 0 || kind[0] != "not-leader" {
+		return "", false
+	}
+	addresses := headers.Get("arbiterdb-leader-address")
+	if len(addresses) == 0 {
+		return "", true
+	}
+	return addresses[0], true
+}
+func retryable(err error) bool {
+	return status.Code(err) == codes.Unavailable || status.Code(err) == codes.FailedPrecondition
+}
+func retryDelay(attempt int) time.Duration {
+	delay := time.Duration(attempt+1) * 50 * time.Millisecond
+	if delay > 300*time.Millisecond {
+		return 300 * time.Millisecond
+	}
+	return delay
+}
+func waitRetry(ctx context.Context, delay time.Duration) error {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
