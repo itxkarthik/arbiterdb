@@ -2,6 +2,8 @@ package transport
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"sync"
@@ -57,9 +59,13 @@ func (c *ClusterClient) Close() error {
 }
 
 func (c *ClusterClient) Put(ctx context.Context, key, value string) (bool, error) {
+	requestID, err := newRequestID()
+	if err != nil {
+		return false, err
+	}
 	var success bool
-	err := c.executeWrite(ctx, func(ctx context.Context, client api.KVServiceClient, options ...grpc.CallOption) error {
-		response, err := client.Put(ctx, &api.PutRequest{Key: key, Value: value}, options...)
+	err = c.executeWrite(ctx, func(ctx context.Context, client api.KVServiceClient, options ...grpc.CallOption) error {
+		response, err := client.Put(ctx, &api.PutRequest{Key: key, Value: value, RequestId: requestID}, options...)
 		if err == nil {
 			success = response.GetSuccess()
 		}
@@ -68,10 +74,22 @@ func (c *ClusterClient) Put(ctx context.Context, key, value string) (bool, error
 	return success, err
 }
 
+func newRequestID() (string, error) {
+	bytes := make([]byte, 16)
+	if _, err := rand.Read(bytes); err != nil {
+		return "", fmt.Errorf("generate request ID: %w", err)
+	}
+	return hex.EncodeToString(bytes), nil
+}
+
 func (c *ClusterClient) Delete(ctx context.Context, key string) (bool, error) {
+	requestID, err := newRequestID()
+	if err != nil {
+		return false, err
+	}
 	var success bool
-	err := c.executeWrite(ctx, func(ctx context.Context, client api.KVServiceClient, options ...grpc.CallOption) error {
-		response, err := client.Delete(ctx, &api.DeleteRequest{Key: key}, options...)
+	err = c.executeWrite(ctx, func(ctx context.Context, client api.KVServiceClient, options ...grpc.CallOption) error {
+		response, err := client.Delete(ctx, &api.DeleteRequest{Key: key, RequestId: requestID}, options...)
 		if err == nil {
 			success = response.GetSuccess()
 		}

@@ -49,9 +49,10 @@ func (s *GRPCServer) Put(ctx context.Context, req *api.PutRequest) (*api.PutResp
 	_, err := s.node.Propose(
 		ctx,
 		raft.Command{
-			Type:  raft.CommandPut,
-			Key:   req.GetKey(),
-			Value: req.GetValue(),
+			RequestID: req.GetRequestId(),
+			Type:      raft.CommandPut,
+			Key:       req.GetKey(),
+			Value:     req.GetValue(),
 		},
 	)
 	if err != nil {
@@ -104,8 +105,9 @@ func (s *GRPCServer) Delete(ctx context.Context, req *api.DeleteRequest) (*api.D
 	_, err := s.node.Propose(
 		ctx,
 		raft.Command{
-			Type: raft.CommandDelete,
-			Key:  req.GetKey(),
+			RequestID: req.GetRequestId(),
+			Type:      raft.CommandDelete,
+			Key:       req.GetKey(),
 		},
 	)
 	if err != nil {

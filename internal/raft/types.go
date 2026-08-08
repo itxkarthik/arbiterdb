@@ -43,9 +43,10 @@ func (c CommandType) String() string {
 }
 
 type Command struct {
-	Type  CommandType `json:"type"`
-	Key   string      `json:"key"`
-	Value string      `json:"value"`
+	RequestID string      `json:"request_id,omitempty"`
+	Type      CommandType `json:"type"`
+	Key       string      `json:"key"`
+	Value     string      `json:"value"`
 }
 
 func (c Command) Validate() error {

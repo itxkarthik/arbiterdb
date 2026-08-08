@@ -18,15 +18,17 @@ var (
 )
 
 type KVStateMachine struct {
-	mu sync.Mutex
-	store *kv.Store
-	wal *wal.WAL
+	mu              sync.Mutex
+	store           *kv.Store
+	wal             *wal.WAL
+	appliedRequests map[string]struct{}
 }
 
 func NewKVStateMachine(store *kv.Store, walLog *wal.WAL) *KVStateMachine {
 	return &KVStateMachine{
-		store: store,
-		wal: walLog,
+		store:           store,
+		wal:             walLog,
+		appliedRequests: make(map[string]struct{}),
 	}
 }
 
@@ -41,6 +43,12 @@ func (s *KVStateMachine) Apply(command raft.Command) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	if command.RequestID != "" {
+		if _, exists := s.appliedRequests[command.RequestID]; exists {
+			return nil
+		}
+	}
+
 	record, err := json.Marshal(command)
 	if err != nil {
 		return fmt.Errorf("encode command: %w", err)
@@ -50,7 +58,13 @@ func (s *KVStateMachine) Apply(command raft.Command) error {
 	if err := s.wal.Append(string(record)); err != nil {
 		return fmt.Errorf("append to WAL: %w", err)
 	}
-	return s.applyWithoutWAL(command)
+	if err := s.applyWithoutWAL(command); err != nil {
+		return err
+	}
+	if command.RequestID != "" {
+		s.appliedRequests[command.RequestID] = struct{}{}
+	}
+	return nil
 }
 
 func (s *KVStateMachine) applyWithoutWAL(command raft.Command) error {
@@ -84,8 +98,16 @@ func (s *KVStateMachine) Recover() error {
 		if err != nil {
 			return fmt.Errorf("decode WAL record %d: %w", index, err)
 		}
+		if command.RequestID != "" {
+			if _, exists := s.appliedRequests[command.RequestID]; exists {
+				continue
+			}
+		}
 		if err := s.applyWithoutWAL(command); err != nil {
 			return fmt.Errorf("apply WAL record %d: %w", index, err)
+		}
+		if command.RequestID != "" {
+			s.appliedRequests[command.RequestID] = struct{}{}
 		}
 	}
 	return nil
@@ -118,8 +140,8 @@ func decodeCommand(record string) (raft.Command, error) {
 			return raft.Command{}, fmt.Errorf("invalid DELETE command: %q", record)
 		}
 		return raft.Command{
-			Type:  raft.CommandDelete,
-			Key:   parts[1],
+			Type: raft.CommandDelete,
+			Key:  parts[1],
 		}, nil
 	default:
 		return raft.Command{}, fmt.Errorf("unknown WAL operation: %q", parts[0])
