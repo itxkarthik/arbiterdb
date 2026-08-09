@@ -9,6 +9,7 @@ service KVService {
     rpc Get(GetRequest) returns (GetResponse);
     rpc Put(PutRequest) returns (PutResponse);
     rpc Delete(DeleteRequest) returns (DeleteResponse);
+    rpc Status(StatusRequest) returns (StatusResponse);
 }
 
 service RaftService {
@@ -48,6 +49,18 @@ message DeleteRequest {
 
 message DeleteResponse {
     bool success = 1;
+}
+
+message StatusRequest {}
+
+message StatusResponse {
+    string id = 1;
+    string state = 2;
+    uint64 term = 3;
+    string leader_id = 4;
+    uint64 commit_index = 5;
+    uint64 last_applied = 6;
+    string leader_address = 7;
 }
 
 message RequestVoteRequest {

@@ -2,6 +2,16 @@ package raft
 
 import "sync"
 
+type Status struct {
+	ID            string
+	State         State
+	Term          uint64
+	LeaderID      string
+	LeaderAddress string
+	CommitIndex   uint64
+	LastApplied   uint64
+}
+
 type Node struct {
 	mu sync.RWMutex
 
@@ -98,6 +108,21 @@ func (n *Node) ID() string {
 	return n.id
 }
 
+func (n *Node) Status() Status {
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+
+	return Status{
+		ID:            n.id,
+		State:         n.state,
+		Term:          n.currentTerm,
+		LeaderID:      n.leaderID,
+		LeaderAddress: n.leaderAddressLocked(),
+		CommitIndex:   n.commitIndex,
+		LastApplied:   n.lastApplied,
+	}
+}
+
 func (n *Node) Peers() []string {
 	n.mu.RLock()
 	defer n.mu.RUnlock()
@@ -121,6 +146,12 @@ func (n *Node) SetLeaderAddresses(addresses map[string]string) {
 
 func (n *Node) leaderAddressLocked() string {
 	return n.leaderAddresses[n.leaderID]
+}
+
+func (n *Node) NotLeaderError() *NotLeaderError {
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+	return &NotLeaderError{LeaderID: n.leaderID, LeaderAddress: n.leaderAddressLocked()}
 }
 
 func (n *Node) State() State {

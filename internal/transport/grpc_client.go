@@ -10,7 +10,7 @@ import (
 )
 
 type GRPCClient struct {
-	conn *grpc.ClientConn
+	conn   *grpc.ClientConn
 	client api.KVServiceClient
 }
 
@@ -22,7 +22,7 @@ func NewGRPCClient(address string) (*GRPCClient, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to create gRPC client: %w", err)
 	}
-	
+
 	return &GRPCClient{
 		conn:   conn,
 		client: api.NewKVServiceClient(conn),
@@ -35,13 +35,17 @@ func (c *GRPCClient) Close() error {
 
 func (c *GRPCClient) Put(ctx context.Context, key string, value string) (bool, error) {
 	resp, err := c.client.Put(ctx, &api.PutRequest{
-		Key: key,
+		Key:   key,
 		Value: value,
 	})
 	if err != nil {
 		return false, err
 	}
 	return resp.GetSuccess(), nil
+}
+
+func (c *GRPCClient) Status(ctx context.Context) (*api.StatusResponse, error) {
+	return c.client.Status(ctx, &api.StatusRequest{})
 }
 
 func (c *GRPCClient) Get(ctx context.Context, key string) (string, bool, error) {

@@ -61,7 +61,33 @@ func (s *GRPCServer) Put(ctx context.Context, req *api.PutRequest) (*api.PutResp
 	return &api.PutResponse{Success: true}, nil
 }
 
-func (s *GRPCServer) Get(_ context.Context, req *api.GetRequest) (*api.GetResponse, error) {
+func (s *GRPCServer) Status(_ context.Context, req *api.StatusRequest) (*api.StatusResponse, error) {
+	if req == nil {
+		return nil, status.Error(
+			codes.InvalidArgument,
+			"request cannot be nil",
+		)
+	}
+	if s.node == nil {
+		return nil, status.Error(
+			codes.FailedPrecondition,
+			"Raft node is not configured",
+		)
+	}
+
+	nodeStatus := s.node.Status()
+	return &api.StatusResponse{
+		Id:            nodeStatus.ID,
+		State:         nodeStatus.State.String(),
+		Term:          nodeStatus.Term,
+		LeaderId:      nodeStatus.LeaderID,
+		LeaderAddress: nodeStatus.LeaderAddress,
+		CommitIndex:   nodeStatus.CommitIndex,
+		LastApplied:   nodeStatus.LastApplied,
+	}, nil
+}
+
+func (s *GRPCServer) Get(ctx context.Context, req *api.GetRequest) (*api.GetResponse, error) {
 	if req == nil {
 		return nil, status.Error(
 			codes.InvalidArgument,
@@ -71,6 +97,13 @@ func (s *GRPCServer) Get(_ context.Context, req *api.GetRequest) (*api.GetRespon
 
 	if err := validateKey(req.GetKey()); err != nil {
 		return nil, err
+	}
+
+	if s.node == nil {
+		return nil, status.Error(codes.FailedPrecondition, "Raft node is not configured")
+	}
+	if s.node.State() != raft.StateLeader {
+		return nil, raftProposalStatus(ctx, s.node.NotLeaderError())
 	}
 
 	if s.store == nil {
