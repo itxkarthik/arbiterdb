@@ -82,6 +82,20 @@ func newRequestID() (string, error) {
 	return hex.EncodeToString(bytes), nil
 }
 
+func (c *ClusterClient) Get(ctx context.Context, key string) (string, bool, error) {
+	var value string
+	var exists bool
+	err := c.executeWrite(ctx, func(ctx context.Context, client api.KVServiceClient, options ...grpc.CallOption) error {
+		response, err := client.Get(ctx, &api.GetRequest{Key: key}, options...)
+		if err == nil {
+			value = response.GetValue()
+			exists = response.GetExists()
+		}
+		return err
+	})
+	return value, exists, err
+}
+
 func (c *ClusterClient) Delete(ctx context.Context, key string) (bool, error) {
 	requestID, err := newRequestID()
 	if err != nil {

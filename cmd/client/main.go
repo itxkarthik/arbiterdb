@@ -55,7 +55,7 @@ func run() error {
 		}
 		fmt.Println("PUT operation succeeded")
 	case "GET":
-		client, err := transport.NewGRPCClient(nodes[0])
+		client, err := transport.NewClusterClient(nodes)
 		if err != nil {
 			return err
 		}
