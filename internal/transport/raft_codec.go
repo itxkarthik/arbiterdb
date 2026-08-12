@@ -9,11 +9,11 @@ import (
 
 func raftLogEntryToProto(entry raft.LogEntry) *api.RaftLogEntry {
 	return &api.RaftLogEntry{
-		Index: entry.Index,
-		Term: entry.Term,
+		Index:       entry.Index,
+		Term:        entry.Term,
 		CommandType: raftCommandTypeToProto(entry.Command.Type),
-		Key: entry.Command.Key,
-		Value: entry.Command.Value,
+		Key:         entry.Command.Key,
+		Value:       entry.Command.Value,
 	}
 }
 
@@ -30,10 +30,10 @@ func protoLogEntryToRaft(entry *api.RaftLogEntry) (raft.LogEntry, error) {
 
 	return raft.LogEntry{
 		Index: entry.GetIndex(),
-		Term: entry.GetTerm(),
+		Term:  entry.GetTerm(),
 		Command: raft.Command{
-			Type: commandType,
-			Key: entry.GetKey(),
+			Type:  commandType,
+			Key:   entry.GetKey(),
 			Value: entry.GetValue(),
 		},
 	}, nil

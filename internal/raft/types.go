@@ -56,8 +56,15 @@ func (c Command) Validate() error {
 
 	switch c.Type {
 	case CommandPut:
+		if c.Key == "" {
+			return fmt.Errorf("key is required")
+		}
 		return nil
 	case CommandDelete:
+		if c.Key == "" {
+			return fmt.Errorf("key is required")
+		}
+
 		if c.Value != "" {
 			return fmt.Errorf("value is not allowed for DELETE command")
 		}
