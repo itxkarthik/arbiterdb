@@ -23,9 +23,11 @@ type Node struct {
 	currentTerm uint64
 	votedFor    string
 
-	log         []LogEntry
-	commitIndex uint64
-	lastApplied uint64
+	log               []LogEntry
+	lastIncludedIndex uint64
+	lastIncludedTerm  uint64
+	commitIndex       uint64
+	lastApplied       uint64
 
 	electionResetCh   chan struct{}
 	electionTimeoutFn electionTimeoutFunc

@@ -17,6 +17,11 @@ var (
 	ErrWALUnavailable   = errors.New("WAL is not configured")
 )
 
+type snapshotState struct {
+	Data            []byte   `json:"data"`
+	AppliedRequests []string `json:"applied_requests"`
+}
+
 type KVStateMachine struct {
 	mu              sync.Mutex
 	store           *kv.Store
@@ -81,6 +86,44 @@ func (s *KVStateMachine) applyWithoutWAL(command raft.Command) error {
 }
 
 var _ raft.StateMachine = (*KVStateMachine)(nil)
+
+func (s *KVStateMachine) Snapshot() ([]byte, error) {
+	if err := s.validate(); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	data, err := s.store.Snapshot()
+	if err != nil {
+		return nil, err
+	}
+	requestIDs := make([]string, 0, len(s.appliedRequests))
+	for requestID := range s.appliedRequests {
+		requestIDs = append(requestIDs, requestID)
+	}
+	return json.Marshal(snapshotState{Data: data, AppliedRequests: requestIDs})
+}
+
+func (s *KVStateMachine) RestoreSnapshot(data []byte) error {
+	if err := s.validate(); err != nil {
+		return err
+	}
+	var state snapshotState
+	if err := json.Unmarshal(data, &state); err != nil {
+		return fmt.Errorf("decode state-machine snapshot: %w", err)
+	}
+	if err := s.store.RestoreSnapshot(state.Data); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.appliedRequests = make(map[string]struct{}, len(state.AppliedRequests))
+	for _, requestID := range state.AppliedRequests {
+		s.appliedRequests[requestID] = struct{}{}
+	}
+	s.mu.Unlock()
+	return nil
+}
 
 func (s *KVStateMachine) Recover() error {
 	if err := s.validate(); err != nil {
