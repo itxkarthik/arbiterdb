@@ -34,14 +34,21 @@ func NewFileStorage(directory string) (*FileStorage, error) {
 }
 
 type persistentState struct {
-	CurrentTerm uint64 `json:"current_term"`
-	VotedFor    string `json:"voted_for"`
-	LastApplied uint64 `json:"last_applied"`
+	CurrentTerm       uint64 `json:"current_term"`
+	VotedFor          string `json:"voted_for"`
+	LastApplied       uint64 `json:"last_applied"`
+	LastIncludedIndex uint64 `json:"last_included_index"`
+	LastIncludedTerm  uint64 `json:"last_included_term"`
 }
 
 type appliedIndexStorage interface {
 	SaveAppliedIndex(index uint64) error
 	LoadAppliedIndex() (uint64, error)
+}
+
+type snapshotBoundaryStorage interface {
+	SaveSnapshotBoundary(index uint64, term uint64) error
+	LoadSnapshotBoundary() (index uint64, term uint64, err error)
 }
 
 func writeFileAtomic(path string, data []byte) error {
@@ -107,6 +114,28 @@ func (s *FileStorage) SaveAppliedIndex(index uint64) error {
 	}
 	state.LastApplied = index
 	return s.savePersistentStateLocked(state)
+}
+
+func (s *FileStorage) SaveSnapshotBoundary(index uint64, term uint64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	state, err := s.loadPersistentStateLocked()
+	if err != nil {
+		return err
+	}
+	state.LastIncludedIndex = index
+	state.LastIncludedTerm = term
+	return s.savePersistentStateLocked(state)
+}
+
+func (s *FileStorage) LoadSnapshotBoundary() (uint64, uint64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	state, err := s.loadPersistentStateLocked()
+	if err != nil {
+		return 0, 0, err
+	}
+	return state.LastIncludedIndex, state.LastIncludedTerm, nil
 }
 
 func (s *FileStorage) LoadAppliedIndex() (uint64, error) {
@@ -200,7 +229,14 @@ func (n *Node) SetStorage(storage Storage) error {
 	if err != nil {
 		return err
 	}
-	if err := validateLogEntries(logEntries); err != nil {
+	var lastIncludedIndex, lastIncludedTerm uint64
+	if boundaryStorage, ok := storage.(snapshotBoundaryStorage); ok {
+		lastIncludedIndex, lastIncludedTerm, err = boundaryStorage.LoadSnapshotBoundary()
+		if err != nil {
+			return err
+		}
+	}
+	if err := validateLogEntriesFrom(logEntries, lastIncludedIndex); err != nil {
 		return err
 	}
 
@@ -210,8 +246,8 @@ func (n *Node) SetStorage(storage Storage) error {
 		if err != nil {
 			return err
 		}
-		if lastApplied > uint64(len(logEntries)) {
-			return errors.New("persisted last applied index exceeds Raft log")
+		if lastApplied < lastIncludedIndex || lastApplied > lastIncludedIndex+uint64(len(logEntries)) {
+			return errors.New("persisted last applied index is outside the Raft log")
 		}
 	}
 
@@ -221,14 +257,20 @@ func (n *Node) SetStorage(storage Storage) error {
 	n.currentTerm = currentTerm
 	n.votedFor = votedFor
 	n.log = append([]LogEntry(nil), logEntries...)
+	n.lastIncludedIndex = lastIncludedIndex
+	n.lastIncludedTerm = lastIncludedTerm
 	n.lastApplied = lastApplied
 	n.commitIndex = lastApplied
 	return nil
 }
 
 func validateLogEntries(entries []LogEntry) error {
+	return validateLogEntriesFrom(entries, 0)
+}
+
+func validateLogEntriesFrom(entries []LogEntry, baseIndex uint64) error {
 	for i, entry := range entries {
-		if entry.Index != uint64(i+1) {
+		if entry.Index != baseIndex+uint64(i+1) {
 			return errors.New("persisted Raft log has non-contiguous indexes")
 		}
 		if err := entry.Command.Validate(); err != nil {

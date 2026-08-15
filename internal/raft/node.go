@@ -1,6 +1,10 @@
 package raft
 
-import "sync"
+import (
+	"sync"
+
+	"github.com/itxkarthik/arbiterdb/internal/snapshot"
+)
 
 type Status struct {
 	ID            string
@@ -40,6 +44,7 @@ type Node struct {
 	replicationLocks map[string]*sync.Mutex
 
 	storage         Storage
+	snapshotStore   snapshot.Store
 	leaderAddresses map[string]string
 
 	applyErr error
@@ -135,6 +140,12 @@ func (n *Node) LeaderID() string {
 	n.mu.RLock()
 	defer n.mu.RUnlock()
 	return n.leaderID
+}
+
+func (n *Node) SetSnapshotStore(store snapshot.Store) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.snapshotStore = store
 }
 
 func (n *Node) SetLeaderAddresses(addresses map[string]string) {

@@ -94,7 +94,10 @@ func (n *Node) mergeEntriesLocked(entries []LogEntry) error {
 	changed := false
 
 	for i, incomingEntry := range entries {
-		entryOffset := incomingEntry.Index - 1
+		if incomingEntry.Index <= n.lastIncludedIndex {
+			continue
+		}
+		entryOffset := incomingEntry.Index - n.lastIncludedIndex - 1
 		if entryOffset < uint64(len(merged)) {
 			localEntry := merged[entryOffset]
 			if localEntry.Term == incomingEntry.Term {

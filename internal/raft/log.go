@@ -40,7 +40,7 @@ func (n *Node) LastLogIndex() uint64 {
 
 func (n *Node) lastLogIndexLocked() uint64 {
 	if len(n.log) == 0 {
-		return 0
+		return n.lastIncludedIndex
 	}
 	return n.log[len(n.log)-1].Index
 }
@@ -54,7 +54,7 @@ func (n *Node) LastLogTerm() uint64 {
 
 func (n *Node) lastLogTermLocked() uint64 {
 	if len(n.log) == 0 {
-		return 0
+		return n.lastIncludedTerm
 	}
 	return n.log[len(n.log)-1].Term
 }
@@ -88,16 +88,18 @@ func (n *Node) validateProgressLocked() error {
 }
 
 func (n *Node) entryAtIndexLocked(index uint64) (LogEntry, bool) {
-	if index == 0 {
+	if index == n.lastIncludedIndex && index != 0 {
+		return LogEntry{Index: index, Term: n.lastIncludedTerm}, true
+	}
+	if index <= n.lastIncludedIndex {
 		return LogEntry{}, false
 	}
 
-	if index > uint64(len(n.log)) {
+	position := index - n.lastIncludedIndex - 1
+	if position >= uint64(len(n.log)) {
 		return LogEntry{}, false
 	}
-
-	// TODO: snapshot entry index may not be 1
-	entry := n.log[index-1]
+	entry := n.log[position]
 
 	if entry.Index != index {
 		return LogEntry{}, false
@@ -121,6 +123,9 @@ func (n *Node) termAtIndexLocked(index uint64) (uint64, bool) {
 	if index == 0 {
 		return 0, true
 	}
+	if index == n.lastIncludedIndex {
+		return n.lastIncludedTerm, true
+	}
 
 	entry, exists := n.entryAtIndexLocked(index)
 	if !exists {
@@ -140,7 +145,7 @@ func (n *Node) entriesFromIndexLocked(index uint64) ([]LogEntry, bool) {
 		return nil, true
 	}
 
-	start := int(index - 1)
+	start := int(index - n.lastIncludedIndex - 1)
 	entries := make([]LogEntry, len(n.log[start:]))
 	copy(entries, n.log[start:])
 
