@@ -102,7 +102,7 @@ func runStateMachine(ctx context.Context, machine *statemachine.KVStateMachine, 
 		case <-ctx.Done():
 			return
 		case msg := <-applyCh:
-			err := machine.Apply(msg.Command)
+			err := machine.ApplyAt(msg.Index, msg.Term, msg.Command)
 			select {
 			case <-ctx.Done():
 				return

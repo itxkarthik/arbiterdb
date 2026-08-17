@@ -17,6 +17,12 @@ var (
 	ErrWALUnavailable   = errors.New("WAL is not configured")
 )
 
+type WALRecord struct {
+	Index   uint64       `json:"index"`
+	Term    uint64       `json:"term"`
+	Command raft.Command `json:"command"`
+}
+
 type snapshotState struct {
 	Data            []byte   `json:"data"`
 	AppliedRequests []string `json:"applied_requests"`
@@ -38,6 +44,10 @@ func NewKVStateMachine(store *kv.Store, walLog *wal.WAL) *KVStateMachine {
 }
 
 func (s *KVStateMachine) Apply(command raft.Command) error {
+	return s.ApplyAt(0, 0, command)
+}
+
+func (s *KVStateMachine) ApplyAt(index uint64, term uint64, command raft.Command) error {
 	if err := s.validate(); err != nil {
 		return err
 	}
@@ -54,7 +64,7 @@ func (s *KVStateMachine) Apply(command raft.Command) error {
 		}
 	}
 
-	record, err := json.Marshal(command)
+	record, err := json.Marshal(WALRecord{Index: index, Term: term, Command: command})
 	if err != nil {
 		return fmt.Errorf("encode command: %w", err)
 	}
@@ -137,7 +147,7 @@ func (s *KVStateMachine) Recover() error {
 		return fmt.Errorf("replay state-machine WAL: %w", err)
 	}
 	for index, record := range records {
-		command, err := decodeCommand(record)
+		_, command, err := decodeWALRecord(record)
 		if err != nil {
 			return fmt.Errorf("decode WAL record %d: %w", index, err)
 		}
@@ -156,38 +166,38 @@ func (s *KVStateMachine) Recover() error {
 	return nil
 }
 
-func decodeCommand(record string) (raft.Command, error) {
+func decodeWALRecord(record string) (WALRecord, raft.Command, error) {
+	var walRecord WALRecord
+	if err := json.Unmarshal([]byte(record), &walRecord); err == nil && walRecord.Command.Validate() == nil {
+		return walRecord, walRecord.Command, nil
+	}
+
 	var command raft.Command
 	if err := json.Unmarshal([]byte(record), &command); err == nil {
 		if validateErr := command.Validate(); validateErr == nil {
-			return command, nil
+			return WALRecord{Command: command}, command, nil
 		}
 	}
 	// Compatibility with the previous plain-text WAL format
 	parts := strings.Fields(record)
 	if len(parts) == 0 {
-		return raft.Command{}, fmt.Errorf("empty WAL record")
+		return WALRecord{}, raft.Command{}, fmt.Errorf("empty WAL record")
 	}
 	switch strings.ToUpper(parts[0]) {
 	case "PUT":
 		if len(parts) < 3 {
-			return raft.Command{}, fmt.Errorf("invalid PUT command: %q", record)
+			return WALRecord{}, raft.Command{}, fmt.Errorf("invalid PUT command: %q", record)
 		}
-		return raft.Command{
-			Type:  raft.CommandPut,
-			Key:   parts[1],
-			Value: strings.Join(parts[2:], " "),
-		}, nil
+		command := raft.Command{Type: raft.CommandPut, Key: parts[1], Value: strings.Join(parts[2:], " ")}
+		return WALRecord{Command: command}, command, nil
 	case "DELETE":
 		if len(parts) != 2 {
-			return raft.Command{}, fmt.Errorf("invalid DELETE command: %q", record)
+			return WALRecord{}, raft.Command{}, fmt.Errorf("invalid DELETE command: %q", record)
 		}
-		return raft.Command{
-			Type: raft.CommandDelete,
-			Key:  parts[1],
-		}, nil
+		command := raft.Command{Type: raft.CommandDelete, Key: parts[1]}
+		return WALRecord{Command: command}, command, nil
 	default:
-		return raft.Command{}, fmt.Errorf("unknown WAL operation: %q", parts[0])
+		return WALRecord{}, raft.Command{}, fmt.Errorf("unknown WAL operation: %q", parts[0])
 	}
 }
 
