@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -15,6 +16,7 @@ import (
 	"github.com/itxkarthik/arbiterdb/config"
 	"github.com/itxkarthik/arbiterdb/internal/kv"
 	"github.com/itxkarthik/arbiterdb/internal/raft"
+	"github.com/itxkarthik/arbiterdb/internal/snapshot"
 	"github.com/itxkarthik/arbiterdb/internal/statemachine"
 	"github.com/itxkarthik/arbiterdb/internal/transport"
 	"github.com/itxkarthik/arbiterdb/internal/wal"
@@ -47,7 +49,20 @@ func run(cfg config.NodeConfig) error {
 
 	store := kv.NewStore()
 	machine := statemachine.NewKVStateMachine(store, wal.NewWAL(filepath.Join(cfg.DataDir, "wal.log")))
-	if err := machine.Recover(); err != nil {
+	snapshotStore, err := snapshot.NewFileStore(filepath.Join(cfg.DataDir, "snapshot"))
+	if err != nil {
+		return fmt.Errorf("create snapshot store: %w", err)
+	}
+	lastIncludedIndex := uint64(0)
+	if savedSnapshot, err := snapshotStore.Load(); err == nil {
+		if err := machine.RestoreSnapshot(savedSnapshot.Data); err != nil {
+			return fmt.Errorf("restore state-machine snapshot: %w", err)
+		}
+		lastIncludedIndex = savedSnapshot.Metadata.LastIncludedIndex
+	} else if !errors.Is(err, snapshot.ErrNotFound) {
+		return fmt.Errorf("load snapshot: %w", err)
+	}
+	if err := machine.RecoverAfter(lastIncludedIndex); err != nil {
 		return fmt.Errorf("recover state machine: %w", err)
 	}
 
@@ -71,6 +86,7 @@ func run(cfg config.NodeConfig) error {
 		return fmt.Errorf("create Raft node: %w", err)
 	}
 	node.SetLeaderAddresses(leaderAddresses)
+	node.SetSnapshotStore(snapshotStore)
 
 	go runStateMachine(ctx, machine, applyCh, appliedCh)
 

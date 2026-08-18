@@ -136,6 +136,10 @@ func (s *KVStateMachine) RestoreSnapshot(data []byte) error {
 }
 
 func (s *KVStateMachine) Recover() error {
+	return s.RecoverAfter(0)
+}
+
+func (s *KVStateMachine) RecoverAfter(lastIncludedIndex uint64) error {
 	if err := s.validate(); err != nil {
 		return err
 	}
@@ -147,9 +151,15 @@ func (s *KVStateMachine) Recover() error {
 		return fmt.Errorf("replay state-machine WAL: %w", err)
 	}
 	for index, record := range records {
-		_, command, err := decodeWALRecord(record)
+		walRecord, command, err := decodeWALRecord(record)
 		if err != nil {
 			return fmt.Errorf("decode WAL record %d: %w", index, err)
+		}
+		if lastIncludedIndex > 0 && walRecord.Index == 0 {
+			return fmt.Errorf("cannot replay legacy unindexed WAL record %d after snapshot", index)
+		}
+		if walRecord.Index > 0 && walRecord.Index <= lastIncludedIndex {
+			continue
 		}
 		if command.RequestID != "" {
 			if _, exists := s.appliedRequests[command.RequestID]; exists {
