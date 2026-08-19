@@ -49,9 +49,10 @@ type Node struct {
 
 	applyErr error
 
-	progressCh chan struct{}
-	applyCh    chan ApplyMsg
-	appliedCh  chan AppliedMsg
+	progressCh        chan struct{}
+	applyCh           chan ApplyMsg
+	appliedCh         chan AppliedMsg
+	snapshotRequestCh chan SnapshotRequest
 }
 
 func NewNode(id string, peers []string, storage Storage, applyCh chan ApplyMsg, appliedCh chan AppliedMsg) (*Node, error) {
@@ -140,6 +141,12 @@ func (n *Node) LeaderID() string {
 	n.mu.RLock()
 	defer n.mu.RUnlock()
 	return n.leaderID
+}
+
+func (n *Node) SetSnapshotRequestChannel(requests chan SnapshotRequest) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.snapshotRequestCh = requests
 }
 
 func (n *Node) SetSnapshotStore(store snapshot.Store) {

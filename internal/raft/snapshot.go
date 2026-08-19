@@ -7,12 +7,50 @@ import (
 	"github.com/itxkarthik/arbiterdb/internal/snapshot"
 )
 
+type SnapshotRequest struct {
+	Index  uint64
+	Term   uint64
+	Result chan SnapshotResult
+}
+
+type SnapshotResult struct {
+	Data []byte
+	Err  error
+}
+
 var (
-	ErrSnapshotUnavailable    = errors.New("snapshot store is not configured")
-	ErrSnapshotBeyondApplied  = errors.New("snapshot index exceeds last applied")
-	ErrSnapshotAlreadyCreated = errors.New("snapshot index is already compacted")
-	ErrSnapshotIndexMissing   = errors.New("snapshot index does not exist")
+	ErrSnapshotUnavailable       = errors.New("snapshot store is not configured")
+	ErrSnapshotBeyondApplied     = errors.New("snapshot index exceeds last applied")
+	ErrSnapshotAlreadyCreated    = errors.New("snapshot index is already compacted")
+	ErrSnapshotIndexMissing      = errors.New("snapshot index does not exist")
+	ErrSnapshotWorkerUnavailable = errors.New("snapshot worker is not configured")
 )
+
+func (n *Node) CreateSnapshotFromStateMachine(index uint64) error {
+	n.mu.RLock()
+	if n.snapshotRequestCh == nil {
+		n.mu.RUnlock()
+		return ErrSnapshotWorkerUnavailable
+	}
+	if index > n.lastApplied {
+		n.mu.RUnlock()
+		return ErrSnapshotBeyondApplied
+	}
+	entry, ok := n.entryAtIndexLocked(index)
+	requestCh := n.snapshotRequestCh
+	n.mu.RUnlock()
+	if !ok {
+		return ErrSnapshotIndexMissing
+	}
+
+	resultCh := make(chan SnapshotResult, 1)
+	requestCh <- SnapshotRequest{Index: index, Term: entry.Term, Result: resultCh}
+	result := <-resultCh
+	if result.Err != nil {
+		return result.Err
+	}
+	return n.CreateSnapshot(index, result.Data)
+}
 
 // CreateSnapshot persists data representing state through index, then removes
 // the represented log prefix. data must be produced by the state machine at

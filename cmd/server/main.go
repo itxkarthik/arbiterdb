@@ -79,6 +79,7 @@ func run(cfg config.NodeConfig) error {
 
 	applyCh := make(chan raft.ApplyMsg, 128)
 	appliedCh := make(chan raft.AppliedMsg, 128)
+	snapshotRequestCh := make(chan raft.SnapshotRequest, 1)
 	raftTransport := transport.NewGRPCVoteTransport()
 	defer raftTransport.Close()
 	node, err := raft.NewNodeWithRaftTransport(cfg.NodeID, peers, storage, raftTransport, applyCh, appliedCh)
@@ -87,8 +88,9 @@ func run(cfg config.NodeConfig) error {
 	}
 	node.SetLeaderAddresses(leaderAddresses)
 	node.SetSnapshotStore(snapshotStore)
+	node.SetSnapshotRequestChannel(snapshotRequestCh)
 
-	go runStateMachine(ctx, machine, applyCh, appliedCh)
+	go runStateMachine(ctx, machine, applyCh, appliedCh, snapshotRequestCh)
 
 	listener, err := net.Listen("tcp", cfg.Address)
 	if err != nil {
@@ -112,7 +114,7 @@ func run(cfg config.NodeConfig) error {
 	return nil
 }
 
-func runStateMachine(ctx context.Context, machine *statemachine.KVStateMachine, applyCh <-chan raft.ApplyMsg, appliedCh chan<- raft.AppliedMsg) {
+func runStateMachine(ctx context.Context, machine *statemachine.KVStateMachine, applyCh <-chan raft.ApplyMsg, appliedCh chan<- raft.AppliedMsg, snapshotRequests <-chan raft.SnapshotRequest) {
 	for {
 		select {
 		case <-ctx.Done():
@@ -123,6 +125,13 @@ func runStateMachine(ctx context.Context, machine *statemachine.KVStateMachine, 
 			case <-ctx.Done():
 				return
 			case appliedCh <- raft.AppliedMsg{Index: msg.Index, Term: msg.Term, Err: err}:
+			}
+		case request := <-snapshotRequests:
+			data, err := machine.Snapshot()
+			select {
+			case <-ctx.Done():
+				return
+			case request.Result <- raft.SnapshotResult{Data: data, Err: err}:
 			}
 		}
 	}
