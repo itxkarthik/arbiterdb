@@ -89,6 +89,7 @@ func run(cfg config.NodeConfig) error {
 	node.SetLeaderAddresses(leaderAddresses)
 	node.SetSnapshotStore(snapshotStore)
 	node.SetSnapshotRequestChannel(snapshotRequestCh)
+	node.SetSnapshotThreshold(cfg.SnapshotThreshold)
 
 	go runStateMachine(ctx, machine, applyCh, appliedCh, snapshotRequestCh)
 

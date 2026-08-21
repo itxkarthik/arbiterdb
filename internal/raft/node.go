@@ -53,6 +53,8 @@ type Node struct {
 	applyCh           chan ApplyMsg
 	appliedCh         chan AppliedMsg
 	snapshotRequestCh chan SnapshotRequest
+	snapshotThreshold uint64
+	snapshotTriggerCh chan uint64
 }
 
 func NewNode(id string, peers []string, storage Storage, applyCh chan ApplyMsg, appliedCh chan AppliedMsg) (*Node, error) {
@@ -91,6 +93,7 @@ func newNodeWithElectionTimeout(id string, peers []string, timeoutFn electionTim
 		replicationLocks:  make(map[string]*sync.Mutex),
 		progressCh:        make(chan struct{}),
 		leaderAddresses:   make(map[string]string),
+		snapshotTriggerCh: make(chan uint64, 1),
 	}
 }
 
@@ -141,6 +144,12 @@ func (n *Node) LeaderID() string {
 	n.mu.RLock()
 	defer n.mu.RUnlock()
 	return n.leaderID
+}
+
+func (n *Node) SetSnapshotThreshold(threshold uint64) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.snapshotThreshold = threshold
 }
 
 func (n *Node) SetSnapshotRequestChannel(requests chan SnapshotRequest) {

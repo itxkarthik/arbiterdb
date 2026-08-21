@@ -5,7 +5,7 @@ import (
 	"sync"
 )
 
-func (n *Node) Run(ctx context.Context){
+func (n *Node) Run(ctx context.Context) {
 	var wg sync.WaitGroup
 
 	wg.Go(func() {
@@ -18,6 +18,10 @@ func (n *Node) Run(ctx context.Context){
 
 	wg.Go(func() {
 		n.runApplyLoop(ctx)
+	})
+
+	wg.Go(func() {
+		n.runSnapshotLoop(ctx)
 	})
 
 	wg.Wait()

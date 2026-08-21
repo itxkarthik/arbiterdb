@@ -80,6 +80,12 @@ func (n *Node) runApplyLoop(ctx context.Context) {
 		}
 		n.lastApplied = entry.Index
 		n.applyErr = nil
+		if n.snapshotThreshold > 0 && n.lastApplied-n.lastIncludedIndex >= n.snapshotThreshold {
+			select {
+			case n.snapshotTriggerCh <- n.lastApplied:
+			default:
+			}
+		}
 		n.notifyProgressLocked()
 		n.mu.Unlock()
 	}

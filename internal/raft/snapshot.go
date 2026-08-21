@@ -1,6 +1,7 @@
 package raft
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
@@ -16,6 +17,20 @@ type SnapshotRequest struct {
 type SnapshotResult struct {
 	Data []byte
 	Err  error
+}
+
+func (n *Node) runSnapshotLoop(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case index := <-n.snapshotTriggerCh:
+			// Snapshotting is an optimization. CreateSnapshot leaves the log
+			// intact on failure, so consensus can continue and a later trigger
+			// can retry the work.
+			_ = n.CreateSnapshotFromStateMachine(index)
+		}
+	}
 }
 
 var (

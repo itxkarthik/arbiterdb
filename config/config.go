@@ -16,10 +16,11 @@ type Peer struct {
 
 // NodeConfig contains the runtime configuration for one ArbiterDB node.
 type NodeConfig struct {
-	NodeID  string `json:"node_id"`
-	Address string `json:"address"`
-	Peers   []Peer `json:"peers"`
-	DataDir string `json:"data_dir"`
+	NodeID            string `json:"node_id"`
+	Address           string `json:"address"`
+	Peers             []Peer `json:"peers"`
+	DataDir           string `json:"data_dir"`
+	SnapshotThreshold uint64 `json:"snapshot_threshold"`
 }
 
 // Load reads, decodes, and validates a node configuration file.
