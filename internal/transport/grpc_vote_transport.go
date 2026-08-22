@@ -116,6 +116,25 @@ func (t *GRPCVoteTransport) Close() error {
 	return errors.Join(closeErrors...)
 }
 
+func (t *GRPCVoteTransport) InstallSnapshot(ctx context.Context, peer string, req raft.InstallSnapshotRequest) (raft.InstallSnapshotResponse, error) {
+	client, err := t.clientFor(peer)
+	if err != nil {
+		return raft.InstallSnapshotResponse{}, err
+	}
+
+	resp, err := client.InstallSnapshot(ctx, &api.InstallSnapshotRequest{
+		Term:              req.Term,
+		LeaderId:          req.LeaderID,
+		LastIncludedIndex: req.LastIncludedIndex,
+		LastIncludedTerm:  req.LastIncludedTerm,
+		Data:              append([]byte(nil), req.Data...),
+	})
+	if err != nil {
+		return raft.InstallSnapshotResponse{}, fmt.Errorf("install snapshot on peer %q: %w", peer, err)
+	}
+	return raft.InstallSnapshotResponse{Term: resp.GetTerm()}, nil
+}
+
 func (t *GRPCVoteTransport) AppendEntries(ctx context.Context, peer string, req raft.AppendEntriesRequest) (raft.AppendEntriesResponse, error) {
 	client, err := t.clientFor(peer)
 	if err != nil {
@@ -130,11 +149,11 @@ func (t *GRPCVoteTransport) AppendEntries(ctx context.Context, peer string, req 
 	resp, err := client.AppendEntries(
 		ctx,
 		&api.AppendEntriesRequest{
-			Term: req.Term,
-			LeaderId: req.LeaderID,
+			Term:         req.Term,
+			LeaderId:     req.LeaderID,
 			PrevLogIndex: req.PrevLogIndex,
-			PrevLogTerm: req.PrevLogTerm,
-			Entries: entries,
+			PrevLogTerm:  req.PrevLogTerm,
+			Entries:      entries,
 			LeaderCommit: req.LeaderCommit,
 		},
 	)
@@ -144,11 +163,12 @@ func (t *GRPCVoteTransport) AppendEntries(ctx context.Context, peer string, req 
 	}
 
 	return raft.AppendEntriesResponse{
-		Term: resp.GetTerm(),
+		Term:    resp.GetTerm(),
 		Success: resp.GetSuccess(),
 	}, nil
 }
 
 var _ raft.VoteTransport = (*GRPCVoteTransport)(nil)
 var _ raft.AppendEntriesTransport = (*GRPCVoteTransport)(nil)
+var _ raft.InstallSnapshotTransport = (*GRPCVoteTransport)(nil)
 var _ raft.RaftTransport = (*GRPCVoteTransport)(nil)

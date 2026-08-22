@@ -40,6 +40,15 @@ func (n *Node) replicateToPeer(ctx context.Context, peer string) {
 		if ctx.Err() != nil {
 			return
 		}
+		if snapshotReq, snapshotTransport, term, ok := n.buildInstallSnapshotRequest(peer); ok {
+			rpcCtx, cancel := context.WithTimeout(ctx, heartbeatRPCTimeout)
+			response, err := snapshotTransport.InstallSnapshot(rpcCtx, peer, snapshotReq)
+			cancel()
+			if err != nil || n.processInstallSnapshotResponse(peer, term, snapshotReq.LastIncludedIndex, response) {
+				return
+			}
+			continue
+		}
 		req, transport, term, ok := n.buildAppendEntriesRequest(peer)
 		if !ok {
 			return
@@ -56,6 +65,56 @@ func (n *Node) replicateToPeer(ctx context.Context, peer string) {
 			return
 		}
 	}
+}
+
+func (n *Node) buildInstallSnapshotRequest(peer string) (InstallSnapshotRequest, InstallSnapshotTransport, uint64, bool) {
+	n.mu.RLock()
+	if n.state != StateLeader || n.snapshotStore == nil || n.nextIndex[peer] > n.lastIncludedIndex {
+		n.mu.RUnlock()
+		return InstallSnapshotRequest{}, nil, 0, false
+	}
+	transport, ok := n.appendEntriesTransport.(InstallSnapshotTransport)
+	if !ok || transport == nil {
+		n.mu.RUnlock()
+		return InstallSnapshotRequest{}, nil, 0, false
+	}
+	term := n.currentTerm
+	leaderID := n.id
+	store := n.snapshotStore
+	index, snapshotTerm := n.lastIncludedIndex, n.lastIncludedTerm
+	n.mu.RUnlock()
+
+	saved, err := store.Load()
+	if err != nil || saved.Metadata.LastIncludedIndex != index || saved.Metadata.LastIncludedTerm != snapshotTerm {
+		return InstallSnapshotRequest{}, nil, 0, false
+	}
+	return InstallSnapshotRequest{
+		Term:              term,
+		LeaderID:          leaderID,
+		LastIncludedIndex: index,
+		LastIncludedTerm:  snapshotTerm,
+		Data:              append([]byte(nil), saved.Data...),
+	}, transport, term, true
+}
+
+func (n *Node) processInstallSnapshotResponse(peer string, requestTerm, snapshotIndex uint64, response InstallSnapshotResponse) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+
+	if response.Term > n.currentTerm {
+		_ = n.becomeFollowerLocked(response.Term)
+		return true
+	}
+	if n.state != StateLeader || n.currentTerm != requestTerm {
+		return true
+	}
+	if n.matchIndex[peer] < snapshotIndex {
+		n.matchIndex[peer] = snapshotIndex
+	}
+	if n.nextIndex[peer] < snapshotIndex+1 {
+		n.nextIndex[peer] = snapshotIndex + 1
+	}
+	return false
 }
 
 func (n *Node) replicationLockForPeer(peer string) *sync.Mutex {
@@ -80,6 +139,9 @@ func (n *Node) buildAppendEntriesRequest(peer string) (AppendEntriesRequest, App
 
 	if nextIndex == 0 || nextIndex > lastLogIndex+1 {
 		nextIndex = lastLogIndex + 1
+	}
+	if nextIndex <= n.lastIncludedIndex {
+		return AppendEntriesRequest{}, nil, 0, false
 	}
 
 	prevLogIndex := nextIndex - 1

@@ -45,6 +45,27 @@ func (s *RaftGRPCServer) RequestVote(ctx context.Context, req *api.RequestVoteRe
 	}, nil
 }
 
+func (s *RaftGRPCServer) InstallSnapshot(ctx context.Context, req *api.InstallSnapshotRequest) (*api.InstallSnapshotResponse, error) {
+	if req == nil {
+		return nil, status.Error(codes.InvalidArgument, "request cannot be nil")
+	}
+	if s.node == nil {
+		return nil, status.Error(codes.FailedPrecondition, "Raft is not configured")
+	}
+
+	response, err := s.node.HandleInstallSnapshot(raft.InstallSnapshotRequest{
+		Term:              req.GetTerm(),
+		LeaderID:          req.GetLeaderId(),
+		LastIncludedIndex: req.GetLastIncludedIndex(),
+		LastIncludedTerm:  req.GetLastIncludedTerm(),
+		Data:              append([]byte(nil), req.GetData()...),
+	})
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "handle InstallSnapshot: %v", err)
+	}
+	return &api.InstallSnapshotResponse{Term: response.Term}, nil
+}
+
 func (s *RaftGRPCServer) AppendEntries(ctx context.Context, req *api.AppendEntriesRequest) (*api.AppendEntriesResponse, error) {
 	if req == nil {
 		return nil, status.Error(codes.InvalidArgument, "request cannot be nil")
@@ -66,18 +87,18 @@ func (s *RaftGRPCServer) AppendEntries(ctx context.Context, req *api.AppendEntri
 
 	response := s.node.HandleAppendEntries(
 		raft.AppendEntriesRequest{
-			Term:          req.GetTerm(),
-			LeaderID:      req.GetLeaderId(),
-			PrevLogIndex:  req.GetPrevLogIndex(),
-			PrevLogTerm:   req.GetPrevLogTerm(),
-			Entries:       entries,
-			LeaderCommit:   req.GetLeaderCommit(),
+			Term:         req.GetTerm(),
+			LeaderID:     req.GetLeaderId(),
+			PrevLogIndex: req.GetPrevLogIndex(),
+			PrevLogTerm:  req.GetPrevLogTerm(),
+			Entries:      entries,
+			LeaderCommit: req.GetLeaderCommit(),
 		},
 	)
 
 	return &api.AppendEntriesResponse{
-		Term:        response.Term,
-		Success:     response.Success,
+		Term:    response.Term,
+		Success: response.Success,
 	}, nil
 }
 

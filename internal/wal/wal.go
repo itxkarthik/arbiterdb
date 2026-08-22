@@ -9,7 +9,7 @@ import (
 )
 
 type WAL struct {
-	mu    sync.Mutex
+	mu       sync.Mutex
 	filename string
 }
 
@@ -27,20 +27,20 @@ func (w *WAL) Append(record string) error {
 	if strings.ContainsAny(record, "\r\n") {
 		return fmt.Errorf("WAL record cannot contain newline characters")
 	}
-	
+
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	
+
 	if err := os.MkdirAll(filepath.Dir(w.filename), 0o755); err != nil {
 		return fmt.Errorf("failed to create WAL directory: %w", err)
 	}
-	
+
 	file, err := os.OpenFile(w.filename, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
 		return fmt.Errorf("failed to open WAL file: %w", err)
 	}
 	defer file.Close()
-	
+
 	_, err = file.WriteString(record + "\n")
 	if err != nil {
 		return fmt.Errorf("failed to write to WAL: %w", err)
@@ -52,7 +52,42 @@ func (w *WAL) Append(record string) error {
 	return nil
 }
 
-func (w *WAL) Replay() ([]string, error) {	
+// Reset atomically removes all records. It is used after installing a Raft
+// snapshot because that snapshot becomes the state-machine recovery base.
+func (w *WAL) Reset() error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	if err := os.MkdirAll(filepath.Dir(w.filename), 0o755); err != nil {
+		return fmt.Errorf("failed to create WAL directory: %w", err)
+	}
+	temporary := w.filename + ".tmp"
+	file, err := os.OpenFile(temporary, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	if err != nil {
+		return fmt.Errorf("failed to create temporary WAL: %w", err)
+	}
+	if err := file.Sync(); err != nil {
+		_ = file.Close()
+		return fmt.Errorf("failed to sync temporary WAL: %w", err)
+	}
+	if err := file.Close(); err != nil {
+		return fmt.Errorf("failed to close temporary WAL: %w", err)
+	}
+	if err := os.Rename(temporary, w.filename); err != nil {
+		return fmt.Errorf("replace WAL: %w", err)
+	}
+	directory, err := os.Open(filepath.Dir(w.filename))
+	if err != nil {
+		return fmt.Errorf("open WAL directory: %w", err)
+	}
+	defer directory.Close()
+	if err := directory.Sync(); err != nil {
+		return fmt.Errorf("sync WAL directory: %w", err)
+	}
+	return nil
+}
+
+func (w *WAL) Replay() ([]string, error) {
 	data, err := os.ReadFile(w.filename)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -60,7 +95,7 @@ func (w *WAL) Replay() ([]string, error) {
 		}
 		return nil, fmt.Errorf("failed to read WAL file: %w", err)
 	}
-	
+
 	return recordSeparator(data), nil
 }
 

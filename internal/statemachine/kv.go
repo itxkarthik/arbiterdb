@@ -119,19 +119,55 @@ func (s *KVStateMachine) RestoreSnapshot(data []byte) error {
 	if err := s.validate(); err != nil {
 		return err
 	}
+	state, err := decodeSnapshotState(data)
+	if err != nil {
+		return err
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.restoreSnapshotLocked(state)
+}
+
+// InstallSnapshot replaces the state-machine recovery base received from a
+// Raft leader. Unlike local startup restore, it resets the old WAL because
+// records after the installed boundary may belong to a conflicting suffix.
+func (s *KVStateMachine) InstallSnapshot(data []byte) error {
+	if err := s.validate(); err != nil {
+		return err
+	}
+	state, err := decodeSnapshotState(data)
+	if err != nil {
+		return err
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.restoreSnapshotLocked(state); err != nil {
+		return err
+	}
+	if err := s.wal.Reset(); err != nil {
+		return fmt.Errorf("reset state-machine WAL after snapshot installation: %w", err)
+	}
+	return nil
+}
+
+func decodeSnapshotState(data []byte) (snapshotState, error) {
 	var state snapshotState
 	if err := json.Unmarshal(data, &state); err != nil {
-		return fmt.Errorf("decode state-machine snapshot: %w", err)
+		return snapshotState{}, fmt.Errorf("decode state-machine snapshot: %w", err)
 	}
+	return state, nil
+}
+
+func (s *KVStateMachine) restoreSnapshotLocked(state snapshotState) error {
 	if err := s.store.RestoreSnapshot(state.Data); err != nil {
 		return err
 	}
-	s.mu.Lock()
 	s.appliedRequests = make(map[string]struct{}, len(state.AppliedRequests))
 	for _, requestID := range state.AppliedRequests {
 		s.appliedRequests[requestID] = struct{}{}
 	}
-	s.mu.Unlock()
 	return nil
 }
 

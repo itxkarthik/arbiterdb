@@ -36,7 +36,19 @@ type AppendEntriesTransport interface {
 	AppendEntries(ctx context.Context, peer string, request AppendEntriesRequest) (AppendEntriesResponse, error)
 }
 
+type InstallSnapshotRequest struct {
+	Term              uint64
+	LeaderID          string
+	LastIncludedIndex uint64
+	LastIncludedTerm  uint64
+	Data              []byte
+}
+type InstallSnapshotResponse struct{ Term uint64 }
+type InstallSnapshotTransport interface {
+	InstallSnapshot(context.Context, string, InstallSnapshotRequest) (InstallSnapshotResponse, error)
+}
 type RaftTransport interface {
 	VoteTransport
 	AppendEntriesTransport
+	InstallSnapshotTransport
 }

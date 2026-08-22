@@ -35,6 +35,45 @@ func TestSnapshotRestorePreservesDataAndRequestIDs(t *testing.T) {
 	}
 }
 
+func TestInstallSnapshotResetsSupersededWAL(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "wal.log")
+	source := NewKVStateMachine(kv.NewStore(), wal.NewWAL(filepath.Join(t.TempDir(), "source-wal.log")))
+	if err := source.ApplyAt(5, 2, raft.Command{Type: raft.CommandPut, Key: "snapshot", Value: "value"}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := source.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	store := kv.NewStore()
+	machine := NewKVStateMachine(store, wal.NewWAL(path))
+	if err := machine.ApplyAt(6, 2, raft.Command{Type: raft.CommandPut, Key: "conflicting", Value: "old"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := machine.InstallSnapshot(data); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := store.Get("conflicting"); ok {
+		t.Fatal("installed snapshot retained state from a superseded WAL entry")
+	}
+
+	recoveredStore := kv.NewStore()
+	recovered := NewKVStateMachine(recoveredStore, wal.NewWAL(path))
+	if err := recovered.RestoreSnapshot(data); err != nil {
+		t.Fatal(err)
+	}
+	if err := recovered.RecoverAfter(5); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := recoveredStore.Get("conflicting"); ok {
+		t.Fatal("restart replayed a superseded WAL entry")
+	}
+	if value, ok := recoveredStore.Get("snapshot"); !ok || value != "value" {
+		t.Fatalf("snapshot value = %q, %t", value, ok)
+	}
+}
+
 func TestRecoverAfterSkipsCompactedIndexedRecords(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "wal.log")
 	machine := NewKVStateMachine(kv.NewStore(), wal.NewWAL(path))

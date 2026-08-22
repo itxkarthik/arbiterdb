@@ -1,0 +1,140 @@
+package raft
+
+import (
+	"fmt"
+
+	"github.com/itxkarthik/arbiterdb/internal/snapshot"
+)
+
+// SnapshotApplyMsg asks the state-machine worker to replace its complete state
+// with a received snapshot. It shares the worker with normal ApplyMsg handling
+// so restore cannot race with an applied command.
+type SnapshotApplyMsg struct {
+	LastIncludedIndex uint64
+	LastIncludedTerm  uint64
+	Data              []byte
+	Result            chan error
+}
+
+func (n *Node) HandleInstallSnapshot(req InstallSnapshotRequest) (InstallSnapshotResponse, error) {
+	n.mu.Lock()
+	if req.Term < n.currentTerm {
+		response := InstallSnapshotResponse{Term: n.currentTerm}
+		n.mu.Unlock()
+		return response, nil
+	}
+
+	if req.LastIncludedIndex <= n.lastIncludedIndex {
+		if req.Term > n.currentTerm {
+			if err := n.becomeFollowerLocked(req.Term); err != nil {
+				response := InstallSnapshotResponse{Term: n.currentTerm}
+				n.mu.Unlock()
+				return response, err
+			}
+		}
+		n.state = StateFollower
+		n.leaderID = req.LeaderID
+		n.resetElectionTimer()
+		response := InstallSnapshotResponse{Term: n.currentTerm}
+		n.mu.Unlock()
+		return response, nil
+	}
+
+	if req.Term > n.currentTerm {
+		if err := n.becomeFollowerLocked(req.Term); err != nil {
+			response := InstallSnapshotResponse{Term: n.currentTerm}
+			n.mu.Unlock()
+			return response, err
+		}
+	}
+	if n.snapshotStore == nil {
+		response := InstallSnapshotResponse{Term: n.currentTerm}
+		n.mu.Unlock()
+		return response, ErrSnapshotUnavailable
+	}
+	if n.snapshotApplyCh == nil {
+		response := InstallSnapshotResponse{Term: n.currentTerm}
+		n.mu.Unlock()
+		return response, ErrSnapshotWorkerUnavailable
+	}
+
+	// A valid current-term snapshot also establishes the sender as leader.
+	// Do this before the potentially slow persistence and restore work so this
+	// node no longer campaigns while it is processing that leader's snapshot.
+	n.state = StateFollower
+	n.leaderID = req.LeaderID
+	n.resetElectionTimer()
+
+	store := n.snapshotStore
+	applyCh := n.snapshotApplyCh
+	requestTerm := req.Term
+	data := append([]byte(nil), req.Data...)
+	n.mu.Unlock()
+
+	// Persist the complete state before replacing the local log prefix. A crash
+	// before this succeeds leaves the existing log and state intact.
+	if err := store.Save(snapshot.Snapshot{
+		Metadata: snapshot.Metadata{
+			LastIncludedIndex: req.LastIncludedIndex,
+			LastIncludedTerm:  req.LastIncludedTerm,
+		},
+		Data: data,
+	}); err != nil {
+		return InstallSnapshotResponse{Term: n.CurrentTerm()}, fmt.Errorf("save installed snapshot: %w", err)
+	}
+
+	result := make(chan error, 1)
+	applyCh <- SnapshotApplyMsg{
+		LastIncludedIndex: req.LastIncludedIndex,
+		LastIncludedTerm:  req.LastIncludedTerm,
+		Data:              append([]byte(nil), data...),
+		Result:            result,
+	}
+	if err := <-result; err != nil {
+		return InstallSnapshotResponse{Term: n.CurrentTerm()}, fmt.Errorf("restore installed snapshot: %w", err)
+	}
+
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.currentTerm > requestTerm || req.LastIncludedIndex <= n.lastIncludedIndex {
+		return InstallSnapshotResponse{Term: n.currentTerm}, nil
+	}
+
+	remaining := n.remainingAfterSnapshotLocked(req.LastIncludedIndex, req.LastIncludedTerm)
+	if err := n.persistLogEntriesLocked(remaining); err != nil {
+		return InstallSnapshotResponse{Term: n.currentTerm}, fmt.Errorf("persist log after installed snapshot: %w", err)
+	}
+	if boundaryStorage, ok := n.storage.(snapshotBoundaryStorage); ok {
+		if err := boundaryStorage.SaveSnapshotBoundary(req.LastIncludedIndex, req.LastIncludedTerm); err != nil {
+			return InstallSnapshotResponse{Term: n.currentTerm}, fmt.Errorf("persist installed snapshot boundary: %w", err)
+		}
+	}
+
+	n.log = remaining
+	n.lastIncludedIndex = req.LastIncludedIndex
+	n.lastIncludedTerm = req.LastIncludedTerm
+	if n.commitIndex < req.LastIncludedIndex {
+		n.commitIndex = req.LastIncludedIndex
+	}
+	if n.lastApplied < req.LastIncludedIndex {
+		n.lastApplied = req.LastIncludedIndex
+	}
+	n.state = StateFollower
+	n.leaderID = req.LeaderID
+	n.resetElectionTimer()
+	n.notifyProgressLocked()
+	return InstallSnapshotResponse{Term: n.currentTerm}, nil
+}
+
+// remainingAfterSnapshotLocked preserves the suffix only when its boundary is
+// exactly the snapshot boundary. Otherwise that suffix may conflict with the
+// leader and must be discarded.
+func (n *Node) remainingAfterSnapshotLocked(index, term uint64) []LogEntry {
+	localTerm, exists := n.termAtIndexLocked(index)
+	if !exists || localTerm != term || index >= n.lastLogIndexLocked() {
+		return nil
+	}
+
+	start := index - n.lastIncludedIndex
+	return append([]LogEntry(nil), n.log[start:]...)
+}

@@ -53,6 +53,7 @@ type Node struct {
 	applyCh           chan ApplyMsg
 	appliedCh         chan AppliedMsg
 	snapshotRequestCh chan SnapshotRequest
+	snapshotApplyCh   chan SnapshotApplyMsg
 	snapshotThreshold uint64
 	snapshotTriggerCh chan uint64
 }
@@ -156,6 +157,14 @@ func (n *Node) SetSnapshotRequestChannel(requests chan SnapshotRequest) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.snapshotRequestCh = requests
+}
+
+// SetSnapshotApplyChannel supplies the serialized state-machine restore path
+// used when a leader installs a snapshot on this node.
+func (n *Node) SetSnapshotApplyChannel(messages chan SnapshotApplyMsg) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.snapshotApplyCh = messages
 }
 
 func (n *Node) SetSnapshotStore(store snapshot.Store) {

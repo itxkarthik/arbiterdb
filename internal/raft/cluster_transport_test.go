@@ -116,6 +116,17 @@ func (c *testCluster) AppendEntries(ctx context.Context, peer string, request Ap
 	return target.HandleAppendEntries(request), nil
 }
 
+func (c *testCluster) InstallSnapshot(ctx context.Context, peer string, request InstallSnapshotRequest) (InstallSnapshotResponse, error) {
+	if err := ctx.Err(); err != nil {
+		return InstallSnapshotResponse{}, err
+	}
+	target, err := c.route(request.LeaderID, peer)
+	if err != nil {
+		return InstallSnapshotResponse{}, err
+	}
+	return target.HandleInstallSnapshot(request)
+}
+
 func (c *testCluster) route(sourceID string, targetID string) (*Node, error) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
