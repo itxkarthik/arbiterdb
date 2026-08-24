@@ -24,7 +24,7 @@ func (n *Node) HandleInstallSnapshot(req InstallSnapshotRequest) (InstallSnapsho
 		return response, nil
 	}
 
-	if req.LastIncludedIndex <= n.lastIncludedIndex {
+	if req.LastIncludedIndex <= n.lastIncludedIndex || req.LastIncludedIndex <= n.lastApplied {
 		if req.Term > n.currentTerm {
 			if err := n.becomeFollowerLocked(req.Term); err != nil {
 				response := InstallSnapshotResponse{Term: n.currentTerm}
@@ -107,6 +107,11 @@ func (n *Node) HandleInstallSnapshot(req InstallSnapshotRequest) (InstallSnapsho
 	if boundaryStorage, ok := n.storage.(snapshotBoundaryStorage); ok {
 		if err := boundaryStorage.SaveSnapshotBoundary(req.LastIncludedIndex, req.LastIncludedTerm); err != nil {
 			return InstallSnapshotResponse{Term: n.currentTerm}, fmt.Errorf("persist installed snapshot boundary: %w", err)
+		}
+	}
+	if progressStorage, ok := n.storage.(appliedIndexStorage); ok {
+		if err := progressStorage.SaveAppliedIndex(req.LastIncludedIndex); err != nil {
+			return InstallSnapshotResponse{Term: n.currentTerm}, fmt.Errorf("persist installed snapshot applied index: %w", err)
 		}
 	}
 

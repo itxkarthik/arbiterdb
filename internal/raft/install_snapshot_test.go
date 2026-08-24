@@ -132,6 +132,54 @@ func (snapshotTestTransport) InstallSnapshot(context.Context, string, InstallSna
 	return InstallSnapshotResponse{}, nil
 }
 
+func TestInstallSnapshotHigherTermStepsDownAndRestores(t *testing.T) {
+	node := newTestNode(t, "node2", nil)
+	store, err := snapshot.NewFileStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	applies := make(chan SnapshotApplyMsg, 1)
+	node.SetSnapshotStore(store)
+	node.SetSnapshotApplyChannel(applies)
+	node.mu.Lock()
+	node.currentTerm = 1
+	node.state = StateLeader
+	node.mu.Unlock()
+	go func() {
+		message := <-applies
+		message.Result <- nil
+	}()
+
+	response, err := node.HandleInstallSnapshot(InstallSnapshotRequest{
+		Term:              2,
+		LeaderID:          "node1",
+		LastIncludedIndex: 4,
+		LastIncludedTerm:  2,
+		Data:              []byte("state"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.Term != 2 || node.CurrentTerm() != 2 || node.State() != StateFollower || node.LeaderID() != "node1" {
+		t.Fatalf("higher-term snapshot did not establish follower state: response=%+v status=%+v", response, node.Status())
+	}
+}
+
+func TestLeaderIgnoresHigherTermSnapshotResponseBySteppingDown(t *testing.T) {
+	node := newTestNode(t, "node1", []string{"node2"})
+	node.mu.Lock()
+	node.currentTerm = 3
+	node.state = StateLeader
+	node.mu.Unlock()
+
+	if stop := node.processInstallSnapshotResponse("node2", 3, 5, InstallSnapshotResponse{Term: 4}); !stop {
+		t.Fatal("higher-term snapshot response did not stop replication")
+	}
+	if node.CurrentTerm() != 4 || node.State() != StateFollower {
+		t.Fatalf("leader did not step down: term=%d state=%s", node.CurrentTerm(), node.State())
+	}
+}
+
 func TestLeaderBuildsInstallSnapshotForCompactedPeer(t *testing.T) {
 	node := newTestNode(t, "node1", []string{"node2"})
 	store, err := snapshot.NewFileStore(t.TempDir())
