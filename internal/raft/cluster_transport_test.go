@@ -2,10 +2,13 @@ package raft
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sync"
 	"testing"
+
+	"github.com/itxkarthik/arbiterdb/internal/snapshot"
 )
 
 var errTestNodeUnavailable = errors.New("test Raft Node is unavailable")
@@ -45,6 +48,11 @@ func newTestCluster(t *testing.T, nodeIDs ...string) *testCluster {
 		machine := newTestKVStateMachine()
 
 		node := newTestNodeWithRaftTransport(t, nodeID, peers, cluster)
+		snapshotStore, err := snapshot.NewFileStore(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		node.SetSnapshotStore(snapshotStore)
 		startTestApplication(t, node, machine)
 		cluster.nodes[nodeID] = node
 		cluster.machines[nodeID] = machine
@@ -84,6 +92,27 @@ func (s *testKVStateMachine) Get(key string) (string, bool) {
 	defer s.mu.RUnlock()
 	value, exists := s.data[key]
 	return value, exists
+}
+
+func (s *testKVStateMachine) Snapshot() ([]byte, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return json.Marshal(s.data)
+}
+
+func (s *testKVStateMachine) RestoreSnapshot(data []byte) error {
+	var restored map[string]string
+	if err := json.Unmarshal(data, &restored); err != nil {
+		return err
+	}
+	if restored == nil {
+		restored = make(map[string]string)
+	}
+	s.mu.Lock()
+	s.data = restored
+	s.commands = nil
+	s.mu.Unlock()
+	return nil
 }
 
 func (s *testKVStateMachine) Commands() []Command {

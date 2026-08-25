@@ -44,7 +44,7 @@ func proposeTestCommand(t *testing.T, leader *Node, command Command) LogEntry {
 func TestThreeNodeClusterElectsLeader(
 	t *testing.T,
 ) {
-	cluster := newTestCluster(t, 
+	cluster := newTestCluster(t,
 		"node1",
 		"node2",
 		"node3",
@@ -98,7 +98,7 @@ func TestThreeNodeClusterElectsLeader(
 func TestThreeNodeClusterReplicatesAndAppliesWrite(
 	t *testing.T,
 ) {
-	cluster := newTestCluster(t, 
+	cluster := newTestCluster(t,
 		"node1",
 		"node2",
 		"node3",
@@ -189,7 +189,7 @@ func TestThreeNodeClusterReplicatesAndAppliesWrite(
 func TestOfflineFollowerCatchesUp(
 	t *testing.T,
 ) {
-	cluster := newTestCluster(t, 
+	cluster := newTestCluster(t,
 		"node1",
 		"node2",
 		"node3",
@@ -288,10 +288,56 @@ func TestOfflineFollowerCatchesUp(
 	}
 }
 
+func TestFollowerCatchesUpThroughSnapshotAndTailReplication(t *testing.T) {
+	cluster := newTestCluster(t, "node1", "node2", "node3")
+	leader := electTestLeader(t, cluster, "node1")
+	cluster.SetOnline("node3", false)
+
+	proposeTestCommand(t, leader, Command{Type: CommandPut, Key: "one", Value: "1"})
+	proposeTestCommand(t, leader, Command{Type: CommandPut, Key: "two", Value: "2"})
+	if err := leader.CreateSnapshotFromStateMachine(2); err != nil {
+		t.Fatalf("create leader snapshot: %v", err)
+	}
+	if leader.lastIncludedIndex != 2 || len(leader.LogEntries()) != 0 {
+		t.Fatalf("leader did not compact through index 2: boundary=%d log=%+v", leader.lastIncludedIndex, leader.LogEntries())
+	}
+
+	third := proposeTestCommand(t, leader, Command{Type: CommandPut, Key: "three", Value: "3"})
+	if third.Index != 3 {
+		t.Fatalf("tail entry index = %d, want 3", third.Index)
+	}
+	cluster.SetOnline("node3", true)
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	leader.replicateToPeer(ctx, "node3")
+	// Propagate the commit index after the follower stores the tail entry.
+	leader.replicateToPeer(ctx, "node3")
+
+	node3 := cluster.Node("node3")
+	waitForApplied(t, node3, 3)
+	node3.mu.RLock()
+	boundaryIndex, boundaryTerm := node3.lastIncludedIndex, node3.lastIncludedTerm
+	node3.mu.RUnlock()
+	if boundaryIndex != 2 || boundaryTerm != 1 {
+		t.Fatalf("follower snapshot boundary = %d/%d, want 2/1", boundaryIndex, boundaryTerm)
+	}
+	entries := node3.LogEntries()
+	if len(entries) != 1 || entries[0].Index != 3 {
+		t.Fatalf("follower tail log = %+v, want only index 3", entries)
+	}
+	for key, want := range map[string]string{"one": "1", "two": "2", "three": "3"} {
+		got, ok := cluster.Machine("node3").Get(key)
+		if !ok || got != want {
+			t.Fatalf("node3 %s = %q, %t; want %q", key, got, ok, want)
+		}
+	}
+}
+
 func TestClusterElectsNewLeaderAfterFailure(
 	t *testing.T,
 ) {
-	cluster := newTestCluster(t, 
+	cluster := newTestCluster(t,
 		"node1",
 		"node2",
 		"node3",
@@ -426,7 +472,7 @@ func TestClusterElectsNewLeaderAfterFailure(
 func TestIsolatedLeaderCannotCommitWrite(
 	t *testing.T,
 ) {
-	cluster := newTestCluster(t, 
+	cluster := newTestCluster(t,
 		"node1",
 		"node2",
 		"node3",

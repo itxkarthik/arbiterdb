@@ -77,9 +77,22 @@ func newTestNodeWithElectionTimeout(t *testing.T, id string, peers []string, tim
 	return node
 }
 
+type testSnapshotStateMachine interface {
+	StateMachine
+	Snapshot() ([]byte, error)
+	RestoreSnapshot([]byte) error
+}
+
 func startTestApplication(t *testing.T, node *Node, machine StateMachine) {
 	t.Helper()
 	ctx := t.Context()
+	snapshotRequests := make(chan SnapshotRequest, 1)
+	snapshotApplies := make(chan SnapshotApplyMsg, 1)
+	if _, ok := machine.(testSnapshotStateMachine); ok {
+		node.SetSnapshotRequestChannel(snapshotRequests)
+		node.SetSnapshotApplyChannel(snapshotApplies)
+	}
+
 	go node.runApplyLoop(ctx)
 	go func() {
 		for {
@@ -93,6 +106,21 @@ func startTestApplication(t *testing.T, node *Node, machine StateMachine) {
 					return
 				case node.appliedCh <- AppliedMsg{Index: msg.Index, Term: msg.Term, Err: err}:
 				}
+			case request := <-snapshotRequests:
+				snapshotMachine, ok := machine.(testSnapshotStateMachine)
+				if !ok {
+					request.Result <- SnapshotResult{Err: ErrSnapshotWorkerUnavailable}
+					continue
+				}
+				data, err := snapshotMachine.Snapshot()
+				request.Result <- SnapshotResult{Data: data, Err: err}
+			case request := <-snapshotApplies:
+				snapshotMachine, ok := machine.(testSnapshotStateMachine)
+				if !ok {
+					request.Result <- ErrSnapshotWorkerUnavailable
+					continue
+				}
+				request.Result <- snapshotMachine.RestoreSnapshot(request.Data)
 			}
 		}
 	}()
