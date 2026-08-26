@@ -39,7 +39,7 @@ func (s *memoryStorage) LoadLog() ([]LogEntry, error) {
 	return append([]LogEntry(nil), s.entries...), nil
 }
 
-func newTestNode(t *testing.T, id string, peers []string) *Node {
+func newTestNode(t testing.TB, id string, peers []string) *Node {
 	t.Helper()
 	node, err := NewNode(id, peers, &memoryStorage{}, make(chan ApplyMsg, 64), make(chan AppliedMsg, 64))
 	if err != nil {
@@ -48,7 +48,7 @@ func newTestNode(t *testing.T, id string, peers []string) *Node {
 	return node
 }
 
-func newTestNodeWithVoteTransport(t *testing.T, id string, peers []string, transport VoteTransport) *Node {
+func newTestNodeWithVoteTransport(t testing.TB, id string, peers []string, transport VoteTransport) *Node {
 	t.Helper()
 	node, err := NewNodeWithVoteTransport(id, peers, &memoryStorage{}, transport, make(chan ApplyMsg, 64), make(chan AppliedMsg, 64))
 	if err != nil {
@@ -57,7 +57,7 @@ func newTestNodeWithVoteTransport(t *testing.T, id string, peers []string, trans
 	return node
 }
 
-func newTestNodeWithRaftTransport(t *testing.T, id string, peers []string, transport RaftTransport) *Node {
+func newTestNodeWithRaftTransport(t testing.TB, id string, peers []string, transport RaftTransport) *Node {
 	t.Helper()
 	node, err := NewNodeWithRaftTransport(id, peers, &memoryStorage{}, transport, make(chan ApplyMsg, 64), make(chan AppliedMsg, 64))
 	if err != nil {
@@ -66,7 +66,7 @@ func newTestNodeWithRaftTransport(t *testing.T, id string, peers []string, trans
 	return node
 }
 
-func newTestNodeWithElectionTimeout(t *testing.T, id string, peers []string, timeoutFn electionTimeoutFunc) *Node {
+func newTestNodeWithElectionTimeout(t testing.TB, id string, peers []string, timeoutFn electionTimeoutFunc) *Node {
 	t.Helper()
 	node := newNodeWithElectionTimeout(id, peers, timeoutFn)
 	if err := node.SetStorage(&memoryStorage{}); err != nil {
@@ -83,7 +83,7 @@ type testSnapshotStateMachine interface {
 	RestoreSnapshot([]byte) error
 }
 
-func startTestApplication(t *testing.T, node *Node, machine StateMachine) {
+func startTestApplication(t testing.TB, node *Node, machine StateMachine) {
 	t.Helper()
 	ctx := t.Context()
 	snapshotRequests := make(chan SnapshotRequest, 1)

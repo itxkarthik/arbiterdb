@@ -28,7 +28,7 @@ type testKVStateMachine struct {
 	commands []Command
 }
 
-func newTestCluster(t *testing.T, nodeIDs ...string) *testCluster {
+func newTestCluster(t testing.TB, nodeIDs ...string) *testCluster {
 	t.Helper()
 	cluster := &testCluster{
 		nodes:    make(map[string]*Node),
