@@ -27,6 +27,13 @@ func (s *memoryStorage) SaveLog(entries []LogEntry) error {
 	return nil
 }
 
+func (s *memoryStorage) AppendLog(entries []LogEntry) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.entries = append(s.entries, entries...)
+	return nil
+}
+
 func (s *memoryStorage) LoadState() (uint64, string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

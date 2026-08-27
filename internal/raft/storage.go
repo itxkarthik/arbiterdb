@@ -1,6 +1,7 @@
 package raft
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"os"
@@ -12,9 +13,15 @@ var ErrStorageUnavailable = errors.New("Raft storage is not configured")
 
 type Storage interface {
 	SaveState(currentTerm uint64, votedFor string) error
-	SaveLog(entires []LogEntry) error
+	SaveLog(entries []LogEntry) error
 	LoadState() (currentTerm uint64, votedFor string, err error)
 	LoadLog() ([]LogEntry, error)
+}
+
+// appendLogStorage is an optional fast path used for normal Raft log growth.
+// SaveLog remains the replacement operation for truncation and compaction.
+type appendLogStorage interface {
+	AppendLog(entries []LogEntry) error
 }
 
 type FileStorage struct {
@@ -177,11 +184,46 @@ func (s *FileStorage) SaveLog(entries []LogEntry) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	data, err := json.Marshal(entries)
+	data, err := encodeLogLines(entries)
 	if err != nil {
 		return err
 	}
 	return writeFileAtomic(s.logPath, data)
+}
+
+// AppendLog durably appends a batch using one write and one fsync. The log is
+// JSON Lines so appending does not require decoding or rewriting older entries.
+func (s *FileStorage) AppendLog(entries []LogEntry) error {
+	if len(entries) == 0 {
+		return nil
+	}
+	data, err := encodeLogLines(entries)
+	if err != nil {
+		return err
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := os.MkdirAll(filepath.Dir(s.logPath), 0o755); err != nil {
+		return err
+	}
+	file, err := os.OpenFile(s.logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return err
+	}
+	written, writeErr := file.Write(data)
+	if writeErr == nil && written != len(data) {
+		writeErr = errors.New("short Raft log write")
+	}
+	if writeErr != nil {
+		_ = file.Close()
+		return writeErr
+	}
+	if err := file.Sync(); err != nil {
+		_ = file.Close()
+		return err
+	}
+	return file.Close()
 }
 
 func (s *FileStorage) LoadLog() ([]LogEntry, error) {
@@ -195,12 +237,51 @@ func (s *FileStorage) LoadLog() ([]LogEntry, error) {
 	if err != nil {
 		return nil, err
 	}
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 {
+		return []LogEntry{}, nil
+	}
 
-	var entries []LogEntry
-	if err := json.Unmarshal(data, &entries); err != nil {
-		return nil, err
+	// Migrate the original JSON-array format to append-friendly JSON Lines on
+	// load. Existing data directories therefore remain compatible.
+	if trimmed[0] == '[' {
+		var entries []LogEntry
+		if err := json.Unmarshal(trimmed, &entries); err != nil {
+			return nil, err
+		}
+		migrated, err := encodeLogLines(entries)
+		if err != nil {
+			return nil, err
+		}
+		if err := writeFileAtomic(s.logPath, migrated); err != nil {
+			return nil, err
+		}
+		return entries, nil
+	}
+
+	lines := bytes.Split(trimmed, []byte{'\n'})
+	entries := make([]LogEntry, 0, len(lines))
+	for _, line := range lines {
+		var entry LogEntry
+		if err := json.Unmarshal(line, &entry); err != nil {
+			return nil, err
+		}
+		entries = append(entries, entry)
 	}
 	return entries, nil
+}
+
+func encodeLogLines(entries []LogEntry) ([]byte, error) {
+	var buffer bytes.Buffer
+	for _, entry := range entries {
+		data, err := json.Marshal(entry)
+		if err != nil {
+			return nil, err
+		}
+		buffer.Write(data)
+		buffer.WriteByte('\n')
+	}
+	return buffer.Bytes(), nil
 }
 
 func (n *Node) persistStateLocked(currentTerm uint64, votedFor string) error {
@@ -215,6 +296,19 @@ func (n *Node) persistLogEntriesLocked(entries []LogEntry) error {
 		return nil
 	}
 	return n.storage.SaveLog(append([]LogEntry(nil), entries...))
+}
+
+func (n *Node) persistAppendedLogEntriesLocked(entries []LogEntry) error {
+	if n.storage == nil || len(entries) == 0 {
+		return nil
+	}
+	if appender, ok := n.storage.(appendLogStorage); ok {
+		return appender.AppendLog(append([]LogEntry(nil), entries...))
+	}
+	combined := make([]LogEntry, 0, len(n.log)+len(entries))
+	combined = append(combined, n.log...)
+	combined = append(combined, entries...)
+	return n.storage.SaveLog(combined)
 }
 
 func (n *Node) SetStorage(storage Storage) error {

@@ -1,7 +1,10 @@
 package raft
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
+	"os"
 	"testing"
 )
 
@@ -49,6 +52,56 @@ func TestStorageRestoresHardStateAndLog(t *testing.T) {
 	entries := restarted.LogEntries()
 	if len(entries) != 1 || entries[0].Command.Value != "value" {
 		t.Fatalf("unexpected restored log: %#v", entries)
+	}
+}
+
+func TestFileStorageMigratesLegacyLogAndAppendsWithoutRewrite(t *testing.T) {
+	storage, err := NewFileStorage(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := LogEntry{Index: 1, Term: 1, Command: Command{Type: CommandPut, Key: "one", Value: "1"}}
+	legacy, err := json.Marshal([]LogEntry{first})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(storage.logPath, legacy, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	loaded, err := storage.LoadLog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loaded) != 1 || loaded[0] != first {
+		t.Fatalf("legacy log = %+v", loaded)
+	}
+	migrated, err := os.ReadFile(storage.logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.HasPrefix(bytes.TrimSpace(migrated), []byte("[")) {
+		t.Fatal("legacy JSON-array log was not migrated")
+	}
+
+	second := LogEntry{Index: 2, Term: 1, Command: Command{Type: CommandPut, Key: "two", Value: "2"}}
+	beforeAppend := append([]byte(nil), migrated...)
+	if err := storage.AppendLog([]LogEntry{second}); err != nil {
+		t.Fatal(err)
+	}
+	afterAppend, err := os.ReadFile(storage.logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasPrefix(afterAppend, beforeAppend) {
+		t.Fatal("append rewrote the existing log prefix")
+	}
+	loaded, err = storage.LoadLog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loaded) != 2 || loaded[0] != first || loaded[1] != second {
+		t.Fatalf("appended log = %+v", loaded)
 	}
 }
 

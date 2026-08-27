@@ -90,16 +90,13 @@ func entriesAreContiguous(prevLogIndex uint64, entries []LogEntry) bool {
 }
 
 func (n *Node) mergeEntriesLocked(entries []LogEntry) error {
-	merged := append([]LogEntry(nil), n.log...)
-	changed := false
-
 	for i, incomingEntry := range entries {
 		if incomingEntry.Index <= n.lastIncludedIndex {
 			continue
 		}
 		entryOffset := incomingEntry.Index - n.lastIncludedIndex - 1
-		if entryOffset < uint64(len(merged)) {
-			localEntry := merged[entryOffset]
+		if entryOffset < uint64(len(n.log)) {
+			localEntry := n.log[entryOffset]
 			if localEntry.Term == incomingEntry.Term {
 				if localEntry.Command != incomingEntry.Command {
 					return fmt.Errorf("log entries at index %d have the same term but different commands", incomingEntry.Index)
@@ -110,23 +107,28 @@ func (n *Node) mergeEntriesLocked(entries []LogEntry) error {
 				return fmt.Errorf("refusing to overwrite committed log entry %d", incomingEntry.Index)
 			}
 
-			merged = append(merged[:entryOffset], entries[i:]...)
-			changed = true
-			break
+			// A conflict replaces an existing suffix, so this remains an atomic
+			// full-log rewrite rather than an append operation.
+			merged := make([]LogEntry, 0, int(entryOffset)+len(entries)-i)
+			merged = append(merged, n.log[:entryOffset]...)
+			merged = append(merged, entries[i:]...)
+			if err := n.persistLogEntriesLocked(merged); err != nil {
+				return err
+			}
+			n.log = merged
+			return nil
+		}
+		if entryOffset != uint64(len(n.log)) {
+			return fmt.Errorf("incoming log entry %d leaves a gap after local index %d", incomingEntry.Index, n.lastLogIndexLocked())
 		}
 
-		merged = append(merged, entries[i:]...)
-		changed = true
-		break
-	}
-
-	if !changed {
+		appended := entries[i:]
+		if err := n.persistAppendedLogEntriesLocked(appended); err != nil {
+			return err
+		}
+		n.log = append(n.log, appended...)
 		return nil
 	}
-	if err := n.persistLogEntriesLocked(merged); err != nil {
-		return err
-	}
-	n.log = merged
 	return nil
 }
 
