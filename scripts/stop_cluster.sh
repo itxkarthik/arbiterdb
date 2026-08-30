@@ -1,5 +1,10 @@
 #!/usr/bin/env sh
 set -eu
+
+script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+project_dir=$(dirname -- "$script_dir")
+cd "$project_dir"
+
 for node in node1 node2 node3; do
   pid_file=logs/$node.pid
   if [ -f "$pid_file" ]; then

@@ -1,0 +1,296 @@
+# ArbiterDB
+
+ArbiterDB is a Raft-backed distributed key-value database written in Go. It is an educational systems project focused on the parts that make replicated storage difficult: leader election, majority commit, durable state, safe client retries, log compaction, snapshot recovery, and follower catch-up.
+
+The repository runs as a real three-node local cluster and continues accepting writes after losing one node.
+
+## Features
+
+- Raft leader election with randomized election timeouts
+- Replicated `PUT` and `DELETE` operations
+- Majority commit before client success
+- Ordered state-machine application with durable acknowledgements
+- Persistent term, vote, applied index, snapshot boundary, and Raft log
+- Incremental append-only log persistence on the normal replication path
+- Client leader discovery, redirect handling, connection reuse, and bounded retries
+- Stable request IDs and state-machine deduplication across retries and restarts
+- Local snapshots and Raft log compaction
+- `InstallSnapshot` catch-up for followers behind the compacted log
+- Snapshot-safe preservation of request deduplication state
+- Cluster status command
+- Race-tested unit and in-process cluster tests
+- Reproducible Go benchmarks
+
+## Architecture
+
+```mermaid
+flowchart TD
+    CLI[ArbiterDB CLI] --> CC[Cluster-aware client]
+    CC -->|PUT / GET / DELETE| L[Raft leader]
+    CC -->|initial request| F1[Raft follower]
+    F1 -->|leader hint| CC
+
+    L -->|AppendEntries| F1
+    L -->|AppendEntries or InstallSnapshot| F2[Raft follower]
+
+    L --> RL[Persistent Raft log]
+    RL --> AP[Ordered apply worker]
+    AP --> WAL[State-machine WAL]
+    WAL --> KV[KV store]
+    KV --> SNAP[Snapshot store]
+```
+
+Each local node currently exposes the client API and internal Raft service on one gRPC address. Node identity and peer addresses are configured independently in `config/node1.json`, `config/node2.json`, and `config/node3.json`.
+
+## Requirements
+
+- Go 1.25.6 or newer
+- Linux, macOS, or another environment with POSIX-compatible shell scripts
+
+`protoc` is only needed when changing `api/kv.proto`; generated Go files are included.
+
+## Quick start
+
+Start with a clean three-node cluster:
+
+```bash
+./scripts/reset_cluster.sh
+./scripts/run_cluster.sh
+```
+
+This starts:
+
+| Node | Address | Data directory |
+|---|---|---|
+| node1 | `localhost:8080` | `data/node1` |
+| node2 | `localhost:8081` | `data/node2` |
+| node3 | `localhost:8082` | `data/node3` |
+
+Define the bootstrap addresses once for the examples:
+
+```bash
+NODES=localhost:8080,localhost:8081,localhost:8082
+```
+
+Check election status:
+
+```bash
+./bin/arbiterdb --nodes "$NODES" status
+```
+
+Write and read data:
+
+```bash
+./bin/arbiterdb --nodes "$NODES" put name Karthik
+./bin/arbiterdb --nodes "$NODES" get name
+./bin/arbiterdb --nodes "$NODES" delete name
+```
+
+Commands are case-insensitive.
+
+Stop the cluster without deleting persisted state:
+
+```bash
+./scripts/stop_cluster.sh
+```
+
+Delete all local cluster state:
+
+```bash
+./scripts/reset_cluster.sh
+```
+
+> `reset_cluster.sh` permanently removes the local `data/node1`, `data/node2`, and `data/node3` directories.
+
+## Leader-failure demonstration
+
+1. Start the cluster and find the leader:
+
+   ```bash
+   ./bin/arbiterdb --nodes "$NODES" status
+   ```
+
+2. Commit data:
+
+   ```bash
+   ./bin/arbiterdb --nodes "$NODES" put before-failure committed
+   ```
+
+3. If the status output reports `node2` as leader, stop it:
+
+   ```bash
+   kill "$(cat logs/node2.pid)"
+   ```
+
+4. Wait briefly for election and check status again:
+
+   ```bash
+   ./bin/arbiterdb --nodes "$NODES" status
+   ```
+
+5. Commit through the remaining majority:
+
+   ```bash
+   ./bin/arbiterdb --nodes "$NODES" put after-failure committed
+   ./bin/arbiterdb --nodes "$NODES" get before-failure
+   ./bin/arbiterdb --nodes "$NODES" get after-failure
+   ```
+
+The client first prefers its cached leader. If that node is unavailable or responds with a leader hint, the client retries another configured node using the same logical request ID.
+
+Logs and PID files are written under `logs/`.
+
+## Persistence and recovery
+
+Each node owns a separate data directory containing:
+
+```text
+data/node1/
+├── raft/
+│   ├── raft-state.json
+│   └── raft-log.json
+├── snapshot/
+│   └── snapshot.json
+└── wal.log
+```
+
+The files serve different purposes:
+
+- `raft-state.json` stores durable Raft metadata such as the current term, vote, applied index, and compacted boundary.
+- `raft-log.json` stores post-snapshot Raft entries in append-friendly JSON Lines format.
+- `snapshot.json` stores the complete deterministic state-machine state through a specific Raft index and term.
+- `wal.log` records applied state-machine operations after the recovery base.
+
+On restart, ArbiterDB restores the snapshot, replays applicable state-machine WAL records, loads Raft hard state and remaining entries, and always starts in the follower role.
+
+A follower whose replication position is older than the leader's compacted boundary receives `InstallSnapshot`, restores that state, and then resumes normal `AppendEntries` replication after the snapshot index.
+
+## Consistency semantics
+
+Writes are acknowledged only after their Raft entry is:
+
+1. persisted by the leader;
+2. replicated to a majority;
+3. committed;
+4. applied by the leader's state machine.
+
+Followers reject client operations and return leader information. The cluster-aware client performs bounded retries with context deadlines and reuses one request ID across write attempts. Applied request IDs are included in snapshots, giving remembered requests an at-most-once state-machine effect.
+
+`GET` is routed to the node currently believed to be leader. ArbiterDB does **not yet implement Raft ReadIndex or a quorum-confirmed read barrier**, so the current read path should not be described as fully linearizable during every possible partition or leadership transition.
+
+## Testing
+
+Run all tests:
+
+```bash
+make test
+```
+
+Run with the Go race detector:
+
+```bash
+make race
+```
+
+Run vet and tests together:
+
+```bash
+make check
+```
+
+Important cluster scenarios covered by the test suite include:
+
+- one leader elected per observed term;
+- majority replication and ordered application;
+- no successful commit without a majority;
+- leader replacement after failure;
+- offline follower log catch-up;
+- snapshot installation followed by tail-log replication;
+- persistent-state recovery;
+- duplicate request suppression;
+- stale Raft and snapshot RPC handling.
+
+## Benchmarks
+
+Run the benchmark suite:
+
+```bash
+./scripts/run_benchmarks.sh
+```
+
+Or through Make:
+
+```bash
+make benchmark
+```
+
+The defaults run each benchmark three times for one second. Override them with:
+
+```bash
+BENCHTIME=3s COUNT=5 ./scripts/run_benchmarks.sh
+```
+
+The suite measures:
+
+- in-memory KV reads, writes, deletes, and parallel reads;
+- 10,000-key snapshot creation and restoration;
+- durable state-machine application including WAL `fsync`;
+- duplicate-request handling;
+- three-node Raft replication, commit, and application using in-memory transport and Raft storage.
+
+The in-memory Raft benchmark intentionally excludes gRPC and disk latency. The durable state-machine benchmark includes disk synchronization. Keep those scopes separate when interpreting or publishing results.
+
+## Build and development commands
+
+```bash
+make build          # build server and CLI
+make test           # run unit and cluster tests
+make race           # run tests with race detection
+make vet            # run go vet
+make check          # run vet and tests
+make benchmark      # run reproducible benchmarks
+make cluster        # build and start three local nodes
+make stop-cluster   # stop local nodes and retain data
+make reset-cluster  # delete local cluster data
+```
+
+## Current limitations
+
+ArbiterDB is a systems-learning project, not a production database. Current limitations include:
+
+- static cluster membership; nodes cannot yet be safely added or removed at runtime;
+- no learner/non-voting node role or joint-consensus membership changes;
+- unary whole-snapshot transfer rather than chunked streaming;
+- no snapshot checksum, compression, or resume support;
+- no ReadIndex-based linearizable read implementation;
+- one shared gRPC address per node for client and Raft traffic;
+- no authentication, TLS configuration, authorization, quotas, or multi-tenancy;
+- no cross-file transactional storage layer for snapshot, log, and metadata updates.
+
+Dynamic membership must be implemented as committed Raft configuration changes—ideally learner catch-up followed by joint consensus—not by simply editing the peer list.
+
+## Roadmap
+
+- Metrics and structured operational logging
+- Fault-injection and multi-process integration testing
+- Learner nodes and safe dynamic membership changes
+- Chunked snapshot transfer with checksums
+- ReadIndex-based linearizable reads
+- TLS and administrative API separation
+- CI workflows and release automation
+
+## Repository layout
+
+```text
+api/                 protobuf and generated gRPC API
+cmd/client/          cluster-aware CLI
+cmd/server/          node process and state-machine worker
+config/              three-node local configuration
+internal/kv/         concurrent KV store
+internal/raft/       Raft consensus, persistence, snapshots, and tests
+internal/snapshot/   atomic file-backed snapshot storage
+internal/statemachine/ durable command application and deduplication
+internal/transport/  gRPC servers, Raft transport, and cluster client
+internal/wal/        state-machine write-ahead log
+scripts/             cluster lifecycle and benchmark scripts
+```
