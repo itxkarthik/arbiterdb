@@ -1,6 +1,7 @@
 {
   "node_id": "node3",
   "address": "localhost:8082",
+  "metrics_address": "localhost:9092",
   "peers": [
     {
       "id": "node1",
