@@ -3,6 +3,7 @@ package raft
 import (
 	"context"
 	"sync"
+	"time"
 )
 
 func (n *Node) replicateToAll(ctx context.Context) {
@@ -44,7 +45,11 @@ func (n *Node) replicateToPeer(ctx context.Context, peer string) {
 			rpcCtx, cancel := context.WithTimeout(ctx, heartbeatRPCTimeout)
 			response, err := snapshotTransport.InstallSnapshot(rpcCtx, peer, snapshotReq)
 			cancel()
-			if err != nil || n.processInstallSnapshotResponse(peer, term, snapshotReq.LastIncludedIndex, response) {
+			if err != nil {
+				n.recordReplicationFailure(peer, "install_snapshot", err)
+				return
+			}
+			if n.processInstallSnapshotResponse(peer, term, snapshotReq.LastIncludedIndex, response) {
 				return
 			}
 			continue
@@ -58,6 +63,7 @@ func (n *Node) replicateToPeer(ctx context.Context, peer string) {
 		cancel()
 
 		if err != nil {
+			n.recordReplicationFailure(peer, "append_entries", err)
 			return
 		}
 		stop := n.processAppendEntriesResponse(peer, term, req, resp)
@@ -65,6 +71,23 @@ func (n *Node) replicateToPeer(ctx context.Context, peer string) {
 			return
 		}
 	}
+}
+
+func (n *Node) recordReplicationFailure(peer, operation string, err error) {
+	n.metrics.replicationRPCFailures.Add(1)
+
+	// Heartbeats retry frequently during a peer outage. Keep the counter exact,
+	// but emit at most one structured failure log per peer/operation each second.
+	key := operation + ":" + peer
+	n.mu.Lock()
+	now := time.Now()
+	if previous := n.replicationFailureLog[key]; !previous.IsZero() && now.Sub(previous) < time.Second {
+		n.mu.Unlock()
+		return
+	}
+	n.replicationFailureLog[key] = now
+	n.logEventLocked("replication_rpc_failed", "peer=%s operation=%s error=%q", peer, operation, err)
+	n.mu.Unlock()
 }
 
 func (n *Node) buildInstallSnapshotRequest(peer string) (InstallSnapshotRequest, InstallSnapshotTransport, uint64, bool) {

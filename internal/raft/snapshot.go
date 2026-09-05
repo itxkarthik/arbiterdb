@@ -109,5 +109,7 @@ func (n *Node) CreateSnapshot(index uint64, data []byte) error {
 	n.log = remaining
 	n.lastIncludedIndex = index
 	n.lastIncludedTerm = entry.Term
+	n.metrics.snapshotsCreated.Add(1)
+	n.logEventLocked("snapshot_created", "last_included_index=%d last_included_term=%d bytes=%d", index, entry.Term, len(data))
 	return nil
 }

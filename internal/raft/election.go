@@ -48,6 +48,8 @@ func (n *Node) startElectionLocked() (uint64, error) {
 	n.matchIndex = make(map[string]uint64)
 	n.replicationLocks = make(map[string]*sync.Mutex)
 
+	n.metrics.electionsStarted.Add(1)
+	n.logEventLocked("election_started", "")
 	n.notifyProgressLocked()
 
 	return n.currentTerm, nil
@@ -70,6 +72,8 @@ func (n *Node) becomeLeaderLocked() error {
 	}
 	n.state = StateLeader
 	n.leaderID = n.id
+	n.metrics.leaderChanges.Add(1)
+	n.logEventLocked("leader_elected", "")
 
 	lastLogIndex := n.lastLogIndexLocked()
 
@@ -102,6 +106,8 @@ func (n *Node) becomeFollowerLocked(term uint64) error {
 			n.currentTerm,
 		)
 	}
+	previousState := n.state
+	previousTerm := n.currentTerm
 	votedFor := n.votedFor
 	if term > n.currentTerm {
 		votedFor = ""
@@ -119,6 +125,9 @@ func (n *Node) becomeFollowerLocked(term uint64) error {
 	n.matchIndex = make(map[string]uint64)
 	n.replicationLocks = make(map[string]*sync.Mutex)
 
+	if previousState != StateFollower || previousTerm != term {
+		n.logEventLocked("became_follower", "previous_state=%s previous_term=%d", previousState.String(), previousTerm)
+	}
 	n.notifyProgressLocked()
 
 	return nil

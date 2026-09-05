@@ -126,6 +126,9 @@ func (n *Node) HandleInstallSnapshot(req InstallSnapshotRequest) (InstallSnapsho
 	}
 	n.state = StateFollower
 	n.leaderID = req.LeaderID
+	n.metrics.snapshotsInstalled.Add(1)
+	n.metrics.snapshotBytesInstalled.Add(uint64(len(data)))
+	n.logEventLocked("snapshot_installed", "leader=%s last_included_index=%d last_included_term=%d bytes=%d", req.LeaderID, req.LastIncludedIndex, req.LastIncludedTerm, len(data))
 	n.resetElectionTimer()
 	n.notifyProgressLocked()
 	return InstallSnapshotResponse{Term: n.currentTerm}, nil

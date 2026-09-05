@@ -30,11 +30,14 @@ func (e *NotLeaderError) Error() string {
 func (e *NotLeaderError) Unwrap() error { return ErrNotLeader }
 
 func (n *Node) Propose(ctx context.Context, command Command) (LogEntry, error) {
+	n.metrics.proposals.Add(1)
 	if ctx == nil {
+		n.metrics.proposalFailures.Add(1)
 		return LogEntry{}, fmt.Errorf("proposal context cannot be nil")
 	}
 
 	if err := ctx.Err(); err != nil {
+		n.metrics.proposalFailures.Add(1)
 		return LogEntry{}, fmt.Errorf("proposal context error: %w", err)
 	}
 
@@ -43,6 +46,7 @@ func (n *Node) Propose(ctx context.Context, command Command) (LogEntry, error) {
 	if n.state != StateLeader {
 		err := &NotLeaderError{LeaderID: n.leaderID, LeaderAddress: n.leaderAddressLocked()}
 		n.mu.Unlock()
+		n.metrics.proposalFailures.Add(1)
 		return LogEntry{}, err
 	}
 
@@ -51,8 +55,10 @@ func (n *Node) Propose(ctx context.Context, command Command) (LogEntry, error) {
 	entry, err := n.appendEntryLocked(command)
 	if err != nil {
 		n.mu.Unlock()
+		n.metrics.proposalFailures.Add(1)
 		return LogEntry{}, err
 	}
+	n.logEventLocked("proposal_appended", "index=%d command=%s", entry.Index, command.Type.String())
 
 	// This immediately commits in a single-node cluster.
 	n.advanceCommitIndexLocked()
@@ -63,6 +69,7 @@ func (n *Node) Propose(ctx context.Context, command Command) (LogEntry, error) {
 	go n.replicateToAll(ctx)
 
 	if err := n.waitForEntryApplied(ctx, entry.Index, proposalTerm); err != nil {
+		n.metrics.proposalFailures.Add(1)
 		return entry, err
 	}
 

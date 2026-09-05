@@ -3,6 +3,7 @@ package raft
 import "fmt"
 
 func (n *Node) HandleAppendEntries(req AppendEntriesRequest) AppendEntriesResponse {
+	n.metrics.appendEntriesReceived.Add(1)
 	n.mu.Lock()
 	defer n.mu.Unlock()
 

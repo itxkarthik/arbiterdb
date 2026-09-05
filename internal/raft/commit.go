@@ -27,6 +27,7 @@ func (n *Node) advanceCommitIndexLocked() {
 		}
 		if replicaCount >= majority {
 			n.commitIndex = index
+			n.logEventLocked("commit_advanced", "commit_index=%d replicas=%d", index, replicaCount)
 			n.notifyProgressLocked()
 			break
 		}
