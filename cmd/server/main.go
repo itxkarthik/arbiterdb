@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"syscall"
+	"time"
 
 	"github.com/itxkarthik/arbiterdb/api"
 	"github.com/itxkarthik/arbiterdb/config"
@@ -87,6 +89,7 @@ func run(cfg config.NodeConfig) error {
 	if err != nil {
 		return fmt.Errorf("create Raft node: %w", err)
 	}
+	node.SetLogger(log.Default())
 	node.SetLeaderAddresses(leaderAddresses)
 	node.SetSnapshotStore(snapshotStore)
 	node.SetSnapshotRequestChannel(snapshotRequestCh)
@@ -101,16 +104,42 @@ func run(cfg config.NodeConfig) error {
 	}
 	defer listener.Close()
 
+	var metricsListener net.Listener
+	var metricsServer *http.Server
+	if cfg.MetricsAddress != "" {
+		metricsListener, err = net.Listen("tcp", cfg.MetricsAddress)
+		if err != nil {
+			return fmt.Errorf("listen for metrics on %s: %w", cfg.MetricsAddress, err)
+		}
+		defer metricsListener.Close()
+		metricsServer = &http.Server{
+			Handler:           transport.NewMetricsHandler(node),
+			ReadHeaderTimeout: 2 * time.Second,
+		}
+	}
+
 	server := grpc.NewServer()
 	api.RegisterKVServiceServer(server, transport.NewGRPCServer(store, node))
 	api.RegisterRaftServiceServer(server, transport.NewRaftGRPCServer(node))
 	go node.Run(ctx)
+	if metricsServer != nil {
+		go func() {
+			if err := metricsServer.Serve(metricsListener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				log.Printf("node=%s event=metrics_server_failed error=%q", cfg.NodeID, err)
+			}
+		}()
+	}
 	go func() {
 		<-ctx.Done()
 		server.GracefulStop()
+		if metricsServer != nil {
+			shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer shutdownCancel()
+			_ = metricsServer.Shutdown(shutdownCtx)
+		}
 	}()
 
-	log.Printf("node=%s address=%s event=started", cfg.NodeID, cfg.Address)
+	log.Printf("node=%s address=%s metrics_address=%s event=started", cfg.NodeID, cfg.Address, cfg.MetricsAddress)
 	if err := server.Serve(listener); err != nil && ctx.Err() == nil {
 		return fmt.Errorf("serve: %w", err)
 	}

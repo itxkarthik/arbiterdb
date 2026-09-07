@@ -1,7 +1,10 @@
 package raft
 
 import (
+	"io"
+	"log"
 	"sync"
+	"time"
 
 	"github.com/itxkarthik/arbiterdb/internal/snapshot"
 )
@@ -39,15 +42,18 @@ type Node struct {
 	voteTransport          VoteTransport
 	appendEntriesTransport AppendEntriesTransport
 
-	nextIndex        map[string]uint64
-	matchIndex       map[string]uint64
-	replicationLocks map[string]*sync.Mutex
+	nextIndex             map[string]uint64
+	matchIndex            map[string]uint64
+	replicationLocks      map[string]*sync.Mutex
+	replicationFailureLog map[string]time.Time
 
 	storage         Storage
 	snapshotStore   snapshot.Store
 	leaderAddresses map[string]string
 
 	applyErr error
+	metrics  nodeMetrics
+	logger   *log.Logger
 
 	progressCh        chan struct{}
 	applyCh           chan ApplyMsg
@@ -83,18 +89,20 @@ func newNodeWithElectionTimeout(id string, peers []string, timeoutFn electionTim
 	}
 
 	return &Node{
-		id:                id,
-		peers:             peerCopy,
-		state:             StateFollower,
-		log:               make([]LogEntry, 0),
-		electionResetCh:   make(chan struct{}, 1),
-		electionTimeoutFn: timeoutFn,
-		nextIndex:         make(map[string]uint64),
-		matchIndex:        make(map[string]uint64),
-		replicationLocks:  make(map[string]*sync.Mutex),
-		progressCh:        make(chan struct{}),
-		leaderAddresses:   make(map[string]string),
-		snapshotTriggerCh: make(chan uint64, 1),
+		id:                    id,
+		peers:                 peerCopy,
+		state:                 StateFollower,
+		log:                   make([]LogEntry, 0),
+		electionResetCh:       make(chan struct{}, 1),
+		electionTimeoutFn:     timeoutFn,
+		nextIndex:             make(map[string]uint64),
+		matchIndex:            make(map[string]uint64),
+		replicationLocks:      make(map[string]*sync.Mutex),
+		replicationFailureLog: make(map[string]time.Time),
+		progressCh:            make(chan struct{}),
+		leaderAddresses:       make(map[string]string),
+		snapshotTriggerCh:     make(chan uint64, 1),
+		logger:                log.New(io.Discard, "", 0),
 	}
 }
 
@@ -114,6 +122,24 @@ func NewNodeWithRaftTransport(id string, peers []string, storage Storage, transp
 	}
 	node.appendEntriesTransport = transport
 	return node, nil
+}
+
+func (n *Node) SetLogger(logger *log.Logger) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if logger == nil {
+		n.logger = log.New(io.Discard, "", 0)
+		return
+	}
+	n.logger = logger
+}
+
+func (n *Node) logEventLocked(event string, details string, args ...any) {
+	if n.logger == nil {
+		return
+	}
+	prefixArgs := []any{n.id, n.state.String(), n.currentTerm, event}
+	n.logger.Printf("node=%s state=%s term=%d event=%s "+details, append(prefixArgs, args...)...)
 }
 
 func (n *Node) ID() string {

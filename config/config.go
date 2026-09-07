@@ -18,6 +18,7 @@ type Peer struct {
 type NodeConfig struct {
 	NodeID            string `json:"node_id"`
 	Address           string `json:"address"`
+	MetricsAddress    string `json:"metrics_address,omitempty"`
 	Peers             []Peer `json:"peers"`
 	DataDir           string `json:"data_dir"`
 	SnapshotThreshold uint64 `json:"snapshot_threshold"`
@@ -52,6 +53,9 @@ func (c NodeConfig) Validate() error {
 	}
 	if strings.TrimSpace(c.DataDir) == "" {
 		return fmt.Errorf("data_dir is required")
+	}
+	if c.MetricsAddress != "" && c.MetricsAddress == c.Address {
+		return fmt.Errorf("metrics_address must differ from address")
 	}
 
 	peerIDs := make(map[string]struct{}, len(c.Peers))
