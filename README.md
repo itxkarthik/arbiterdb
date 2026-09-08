@@ -66,6 +66,8 @@ This starts:
 | node2 | `localhost:8081` | `data/node2` |
 | node3 | `localhost:8082` | `data/node3` |
 
+The sample configuration also exposes a node-local metrics endpoint on `localhost:9090`, `localhost:9091`, and `localhost:9092` respectively.
+
 Define the bootstrap addresses once for the examples:
 
 ```bash
@@ -210,6 +212,35 @@ Important cluster scenarios covered by the test suite include:
 - duplicate request suppression;
 - stale Raft and snapshot RPC handling.
 
+## Metrics and operational logs
+
+When `metrics_address` is set in a node configuration, ArbiterDB serves dependency-free Prometheus text metrics at:
+
+```bash
+curl http://localhost:9090/metrics
+```
+
+The endpoint includes node-labelled gauges for term, role, commit index, applied index, log index, and snapshot boundary, plus counters for:
+
+```text
+raft elections and local leader transitions
+client proposals and proposal failures
+received AppendEntries RPCs
+outbound replication RPC failures
+created and installed snapshots
+installed snapshot bytes
+```
+
+Raft lifecycle events use structured standard-library logs, for example:
+
+```text
+node=node2 state=candidate term=4 event=election_started
+node=node2 state=leader term=4 event=leader_elected
+node=node2 state=leader term=4 event=commit_advanced commit_index=18 replicas=2
+```
+
+Metrics are optional; omit `metrics_address` to disable the HTTP listener. The metrics endpoint is intentionally unauthenticated for local development and must not be exposed publicly without network controls or an authenticated proxy.
+
 ## Benchmarks
 
 Run the benchmark suite:
@@ -271,7 +302,6 @@ Dynamic membership must be implemented as committed Raft configuration changesâ€
 
 ## Roadmap
 
-- Metrics and structured operational logging
 - Fault-injection and multi-process integration testing
 - Learner nodes and safe dynamic membership changes
 - Chunked snapshot transfer with checksums
