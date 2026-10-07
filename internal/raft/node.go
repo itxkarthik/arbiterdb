@@ -1,6 +1,8 @@
 package raft
 
 import (
+	"errors"
+	"fmt"
 	"io"
 	"log"
 	"sync"
@@ -8,6 +10,11 @@ import (
 
 	"github.com/itxkarthik/arbiterdb/internal/snapshot"
 )
+
+type Peer struct {
+	ID      string `json:"id"`
+	Address string `json:"address"`
+}
 
 type Status struct {
 	ID            string
@@ -22,9 +29,10 @@ type Status struct {
 type Node struct {
 	mu sync.RWMutex
 
-	id       string
-	peers    []string
-	leaderID string
+	id            string
+	peers         []string // Stable peer IDs; never use these as network addresses.
+	peerAddresses map[string]string
+	leaderID      string
 
 	state       State
 	currentTerm uint64
@@ -83,14 +91,27 @@ func NewNode(id string, peers []string, storage Storage, applyCh chan ApplyMsg, 
 
 func newNodeWithElectionTimeout(id string, peers []string, timeoutFn electionTimeoutFunc) *Node {
 	peerCopy := append([]string(nil), peers...)
+	peerAddresses := make(map[string]string, len(peerCopy))
+	for _, peer := range peerCopy {
+		peerAddresses[peer] = peer
+	}
+	return newNodeWithPeerDirectory(id, peerCopy, peerAddresses, timeoutFn)
+}
+
+func newNodeWithPeerDirectory(id string, peers []string, peerAddresses map[string]string, timeoutFn electionTimeoutFunc) *Node {
 
 	if timeoutFn == nil {
 		timeoutFn = randomElectionTimeout
 	}
 
+	addresses := make(map[string]string, len(peerAddresses))
+	for peerID, address := range peerAddresses {
+		addresses[peerID] = address
+	}
 	return &Node{
 		id:                    id,
-		peers:                 peerCopy,
+		peers:                 append([]string(nil), peers...),
+		peerAddresses:         addresses,
 		state:                 StateFollower,
 		log:                   make([]LogEntry, 0),
 		electionResetCh:       make(chan struct{}, 1),
@@ -122,6 +143,73 @@ func NewNodeWithRaftTransport(id string, peers []string, storage Storage, transp
 	}
 	node.appendEntriesTransport = transport
 	return node, nil
+}
+
+// NewNodeWithRaftTransportPeers creates a node with stable peer identities
+// separated from their transport endpoints. All supplied peers are voters;
+// learner support will build on this persisted identity directory.
+func NewNodeWithRaftTransportPeers(id string, peers []Peer, storage Storage, transport RaftTransport, applyCh chan ApplyMsg, appliedCh chan AppliedMsg) (*Node, error) {
+	peerIDs := make([]string, 0, len(peers))
+	addresses := make(map[string]string, len(peers))
+	for _, peer := range peers {
+		if peer.ID == "" || peer.Address == "" {
+			return nil, fmt.Errorf("peer ID and address are required")
+		}
+		if peer.ID == id {
+			return nil, fmt.Errorf("node cannot include itself as a peer")
+		}
+		if _, exists := addresses[peer.ID]; exists {
+			return nil, fmt.Errorf("duplicate peer ID %q", peer.ID)
+		}
+		peerIDs = append(peerIDs, peer.ID)
+		addresses[peer.ID] = peer.Address
+	}
+	node := newNodeWithPeerDirectory(id, peerIDs, addresses, randomElectionTimeout)
+	if err := node.SetStorage(storage); err != nil {
+		return nil, err
+	}
+	if err := node.loadOrPersistPeerDirectory(); err != nil {
+		return nil, err
+	}
+	if applyCh == nil || appliedCh == nil {
+		return nil, ErrApplyChannelUnavailable
+	}
+	node.applyCh = applyCh
+	node.appliedCh = appliedCh
+	node.voteTransport = transport
+	node.appendEntriesTransport = transport
+	return node, nil
+}
+
+func (n *Node) loadOrPersistPeerDirectory() error {
+	storage, ok := n.storage.(peerDirectoryStorage)
+	if !ok {
+		return nil
+	}
+	persisted, err := storage.LoadPeerDirectory()
+	if errors.Is(err, ErrMembershipNotFound) {
+		return storage.SavePeerDirectory(n.PeerDirectory())
+	}
+	if err != nil {
+		return err
+	}
+	addresses := make(map[string]string, len(persisted))
+	peerIDs := make([]string, 0, len(persisted))
+	for _, peer := range persisted {
+		if peer.ID == "" || peer.Address == "" || peer.ID == n.id {
+			return fmt.Errorf("invalid persisted peer directory")
+		}
+		if _, exists := addresses[peer.ID]; exists {
+			return fmt.Errorf("duplicate persisted peer ID %q", peer.ID)
+		}
+		addresses[peer.ID] = peer.Address
+		peerIDs = append(peerIDs, peer.ID)
+	}
+	n.mu.Lock()
+	n.peers = peerIDs
+	n.peerAddresses = addresses
+	n.mu.Unlock()
+	return nil
 }
 
 func (n *Node) SetLogger(logger *log.Logger) {
@@ -210,6 +298,26 @@ func (n *Node) SetLeaderAddresses(addresses map[string]string) {
 
 func (n *Node) leaderAddressLocked() string {
 	return n.leaderAddresses[n.leaderID]
+}
+
+func (n *Node) peerAddressLocked(peerID string) string {
+	return n.peerAddresses[peerID]
+}
+
+func (n *Node) peerAddress(peerID string) string {
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+	return n.peerAddressLocked(peerID)
+}
+
+func (n *Node) PeerDirectory() []Peer {
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+	peers := make([]Peer, 0, len(n.peers))
+	for _, peerID := range n.peers {
+		peers = append(peers, Peer{ID: peerID, Address: n.peerAddresses[peerID]})
+	}
+	return peers
 }
 
 func (n *Node) NotLeaderError() *NotLeaderError {

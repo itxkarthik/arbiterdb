@@ -9,7 +9,10 @@ import (
 	"sync"
 )
 
-var ErrStorageUnavailable = errors.New("Raft storage is not configured")
+var (
+	ErrStorageUnavailable = errors.New("Raft storage is not configured")
+	ErrMembershipNotFound = errors.New("Raft membership not found")
+)
 
 type Storage interface {
 	SaveState(currentTerm uint64, votedFor string) error
@@ -24,10 +27,16 @@ type appendLogStorage interface {
 	AppendLog(entries []LogEntry) error
 }
 
+type peerDirectoryStorage interface {
+	SavePeerDirectory([]Peer) error
+	LoadPeerDirectory() ([]Peer, error)
+}
+
 type FileStorage struct {
-	mu        sync.Mutex
-	statePath string
-	logPath   string
+	mu             sync.Mutex
+	statePath      string
+	logPath        string
+	membershipPath string
 }
 
 func NewFileStorage(directory string) (*FileStorage, error) {
@@ -35,8 +44,9 @@ func NewFileStorage(directory string) (*FileStorage, error) {
 		return nil, err
 	}
 	return &FileStorage{
-		statePath: filepath.Join(directory, "raft-state.json"),
-		logPath:   filepath.Join(directory, "raft-log.json"),
+		statePath:      filepath.Join(directory, "raft-state.json"),
+		logPath:        filepath.Join(directory, "raft-log.json"),
+		membershipPath: filepath.Join(directory, "raft-membership.json"),
 	}, nil
 }
 
@@ -85,6 +95,33 @@ func writeFileAtomic(path string, data []byte) error {
 	}
 	defer directory.Close()
 	return directory.Sync()
+}
+
+func (s *FileStorage) SavePeerDirectory(peers []Peer) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	data, err := json.Marshal(peers)
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(s.membershipPath, data)
+}
+
+func (s *FileStorage) LoadPeerDirectory() ([]Peer, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	data, err := os.ReadFile(s.membershipPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, ErrMembershipNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	var peers []Peer
+	if err := json.Unmarshal(data, &peers); err != nil {
+		return nil, err
+	}
+	return peers, nil
 }
 
 func (s *FileStorage) SaveState(currentTerm uint64, votedFor string) error {

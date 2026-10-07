@@ -72,10 +72,10 @@ func run(cfg config.NodeConfig) error {
 	if err != nil {
 		return fmt.Errorf("create Raft storage: %w", err)
 	}
-	peers := make([]string, 0, len(cfg.Peers))
+	peers := make([]raft.Peer, 0, len(cfg.Peers))
 	leaderAddresses := map[string]string{cfg.NodeID: cfg.Address}
 	for _, peer := range cfg.Peers {
-		peers = append(peers, peer.Address)
+		peers = append(peers, raft.Peer{ID: peer.ID, Address: peer.Address})
 		leaderAddresses[peer.ID] = peer.Address
 	}
 
@@ -85,7 +85,7 @@ func run(cfg config.NodeConfig) error {
 	snapshotApplyCh := make(chan raft.SnapshotApplyMsg, 1)
 	raftTransport := transport.NewGRPCVoteTransport()
 	defer raftTransport.Close()
-	node, err := raft.NewNodeWithRaftTransport(cfg.NodeID, peers, storage, raftTransport, applyCh, appliedCh)
+	node, err := raft.NewNodeWithRaftTransportPeers(cfg.NodeID, peers, storage, raftTransport, applyCh, appliedCh)
 	if err != nil {
 		return fmt.Errorf("create Raft node: %w", err)
 	}

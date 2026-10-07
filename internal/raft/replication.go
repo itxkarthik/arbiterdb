@@ -37,13 +37,17 @@ func (n *Node) replicateToPeer(ctx context.Context, peer string) {
 	peerLock.Lock()
 	defer peerLock.Unlock()
 
+	peerAddress := n.peerAddress(peer)
+	if peerAddress == "" {
+		return
+	}
 	for {
 		if ctx.Err() != nil {
 			return
 		}
 		if snapshotReq, snapshotTransport, term, ok := n.buildInstallSnapshotRequest(peer); ok {
 			rpcCtx, cancel := context.WithTimeout(ctx, heartbeatRPCTimeout)
-			response, err := snapshotTransport.InstallSnapshot(rpcCtx, peer, snapshotReq)
+			response, err := snapshotTransport.InstallSnapshot(rpcCtx, peerAddress, snapshotReq)
 			cancel()
 			if err != nil {
 				n.recordReplicationFailure(peer, "install_snapshot", err)
@@ -59,7 +63,7 @@ func (n *Node) replicateToPeer(ctx context.Context, peer string) {
 			return
 		}
 		rpcCtx, cancel := context.WithTimeout(ctx, heartbeatRPCTimeout)
-		resp, err := transport.AppendEntries(rpcCtx, peer, req)
+		resp, err := transport.AppendEntries(rpcCtx, peerAddress, req)
 		cancel()
 
 		if err != nil {

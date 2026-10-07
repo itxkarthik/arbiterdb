@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"reflect"
 	"testing"
 )
 
@@ -20,6 +21,34 @@ func (s failingStorage) SaveLog([]LogEntry) error { return s.saveLogErr }
 func (s failingStorage) LoadState() (uint64, string, error) { return 0, "", nil }
 
 func (s failingStorage) LoadLog() ([]LogEntry, error) { return nil, nil }
+
+func TestIDAwareNodePersistsPeerDirectory(t *testing.T) {
+	storage, err := NewFileStorage(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	peers := []Peer{
+		{ID: "node2", Address: "127.0.0.1:9002"},
+		{ID: "node3", Address: "127.0.0.1:9003"},
+	}
+	node, err := NewNodeWithRaftTransportPeers("node1", peers, storage, nil, make(chan ApplyMsg, 1), make(chan AppliedMsg, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := node.PeerDirectory(); !reflect.DeepEqual(got, peers) {
+		t.Fatalf("peer directory = %+v, want %+v", got, peers)
+	}
+
+	// The persisted directory is the recovery source. A later process may use a
+	// changed bootstrap address, but it must not silently overwrite membership.
+	restarted, err := NewNodeWithRaftTransportPeers("node1", []Peer{{ID: "node2", Address: "changed:1"}}, storage, nil, make(chan ApplyMsg, 1), make(chan AppliedMsg, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := restarted.PeerDirectory(); !reflect.DeepEqual(got, peers) {
+		t.Fatalf("recovered peer directory = %+v, want %+v", got, peers)
+	}
+}
 
 func TestStorageRestoresHardStateAndLog(t *testing.T) {
 	storage, err := NewFileStorage(t.TempDir())

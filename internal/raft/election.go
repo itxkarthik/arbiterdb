@@ -150,6 +150,10 @@ func (n *Node) runElection(ctx context.Context) {
 	}
 
 	peers := append([]string(nil), n.peers...)
+	peerAddresses := make(map[string]string, len(peers))
+	for _, peerID := range peers {
+		peerAddresses[peerID] = n.peerAddressLocked(peerID)
+	}
 	transport := n.voteTransport
 	majority := majorityFor(len(peers) + 1)
 
@@ -174,8 +178,8 @@ func (n *Node) runElection(ctx context.Context) {
 	results := make(chan voteResult, len(peers))
 
 	for _, peer := range peers {
-		go func(peer string) {
-			voteResp, err := transport.RequestVote(electionCtx, peer, request)
+		go func(peerID string) {
+			voteResp, err := transport.RequestVote(electionCtx, peerAddresses[peerID], request)
 			select {
 			case results <- voteResult{response: voteResp, err: err}:
 			case <-electionCtx.Done():
