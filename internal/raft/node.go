@@ -11,9 +11,31 @@ import (
 	"github.com/itxkarthik/arbiterdb/internal/snapshot"
 )
 
+type MemberRole string
+
+const (
+	MemberVoter   MemberRole = "voter"
+	MemberLearner MemberRole = "learner"
+)
+
 type Peer struct {
-	ID      string `json:"id"`
-	Address string `json:"address"`
+	ID      string     `json:"id"`
+	Address string     `json:"address"`
+	Role    MemberRole `json:"role"`
+}
+
+func normalizeMemberRole(role MemberRole) MemberRole {
+	if role == "" {
+		return MemberVoter
+	}
+	return role
+}
+
+func (p Peer) IsVoter() bool { return normalizeMemberRole(p.Role) == MemberVoter }
+
+type Membership struct {
+	SelfRole MemberRole `json:"self_role"`
+	Peers    []Peer     `json:"peers"`
 }
 
 type Status struct {
@@ -30,8 +52,10 @@ type Node struct {
 	mu sync.RWMutex
 
 	id            string
+	selfRole      MemberRole
 	peers         []string // Stable peer IDs; never use these as network addresses.
 	peerAddresses map[string]string
+	peerRoles     map[string]MemberRole
 	leaderID      string
 
 	state       State
@@ -99,19 +123,30 @@ func newNodeWithElectionTimeout(id string, peers []string, timeoutFn electionTim
 }
 
 func newNodeWithPeerDirectory(id string, peers []string, peerAddresses map[string]string, timeoutFn electionTimeoutFunc) *Node {
+	return newNodeWithMembership(id, MemberVoter, peers, peerAddresses, nil, timeoutFn)
+}
+
+func newNodeWithMembership(id string, selfRole MemberRole, peers []string, peerAddresses map[string]string, peerRoles map[string]MemberRole, timeoutFn electionTimeoutFunc) *Node {
 
 	if timeoutFn == nil {
 		timeoutFn = randomElectionTimeout
 	}
 
 	addresses := make(map[string]string, len(peerAddresses))
+	roles := make(map[string]MemberRole, len(peerAddresses))
 	for peerID, address := range peerAddresses {
 		addresses[peerID] = address
+		roles[peerID] = MemberVoter
+		if peerRoles != nil {
+			roles[peerID] = normalizeMemberRole(peerRoles[peerID])
+		}
 	}
 	return &Node{
 		id:                    id,
+		selfRole:              normalizeMemberRole(selfRole),
 		peers:                 append([]string(nil), peers...),
 		peerAddresses:         addresses,
+		peerRoles:             roles,
 		state:                 StateFollower,
 		log:                   make([]LogEntry, 0),
 		electionResetCh:       make(chan struct{}, 1),
@@ -149,11 +184,19 @@ func NewNodeWithRaftTransport(id string, peers []string, storage Storage, transp
 // separated from their transport endpoints. All supplied peers are voters;
 // learner support will build on this persisted identity directory.
 func NewNodeWithRaftTransportPeers(id string, peers []Peer, storage Storage, transport RaftTransport, applyCh chan ApplyMsg, appliedCh chan AppliedMsg) (*Node, error) {
+	return NewNodeWithRaftTransportMembership(id, MemberVoter, peers, storage, transport, applyCh, appliedCh)
+}
+
+func NewNodeWithRaftTransportMembership(id string, selfRole MemberRole, peers []Peer, storage Storage, transport RaftTransport, applyCh chan ApplyMsg, appliedCh chan AppliedMsg) (*Node, error) {
 	peerIDs := make([]string, 0, len(peers))
 	addresses := make(map[string]string, len(peers))
+	roles := make(map[string]MemberRole, len(peers))
 	for _, peer := range peers {
 		if peer.ID == "" || peer.Address == "" {
 			return nil, fmt.Errorf("peer ID and address are required")
+		}
+		if role := normalizeMemberRole(peer.Role); role != MemberVoter && role != MemberLearner {
+			return nil, fmt.Errorf("invalid peer role %q", peer.Role)
 		}
 		if peer.ID == id {
 			return nil, fmt.Errorf("node cannot include itself as a peer")
@@ -163,8 +206,12 @@ func NewNodeWithRaftTransportPeers(id string, peers []Peer, storage Storage, tra
 		}
 		peerIDs = append(peerIDs, peer.ID)
 		addresses[peer.ID] = peer.Address
+		roles[peer.ID] = normalizeMemberRole(peer.Role)
 	}
-	node := newNodeWithPeerDirectory(id, peerIDs, addresses, randomElectionTimeout)
+	if role := normalizeMemberRole(selfRole); role != MemberVoter && role != MemberLearner {
+		return nil, fmt.Errorf("invalid self role %q", selfRole)
+	}
+	node := newNodeWithMembership(id, selfRole, peerIDs, addresses, roles, randomElectionTimeout)
 	if err := node.SetStorage(storage); err != nil {
 		return nil, err
 	}
@@ -182,32 +229,40 @@ func NewNodeWithRaftTransportPeers(id string, peers []Peer, storage Storage, tra
 }
 
 func (n *Node) loadOrPersistPeerDirectory() error {
-	storage, ok := n.storage.(peerDirectoryStorage)
+	storage, ok := n.storage.(membershipStorage)
 	if !ok {
 		return nil
 	}
-	persisted, err := storage.LoadPeerDirectory()
+	persisted, err := storage.LoadMembership()
 	if errors.Is(err, ErrMembershipNotFound) {
-		return storage.SavePeerDirectory(n.PeerDirectory())
+		return storage.SaveMembership(n.Membership())
 	}
 	if err != nil {
 		return err
 	}
-	addresses := make(map[string]string, len(persisted))
-	peerIDs := make([]string, 0, len(persisted))
-	for _, peer := range persisted {
+	addresses := make(map[string]string, len(persisted.Peers))
+	roles := make(map[string]MemberRole, len(persisted.Peers))
+	peerIDs := make([]string, 0, len(persisted.Peers))
+	for _, peer := range persisted.Peers {
 		if peer.ID == "" || peer.Address == "" || peer.ID == n.id {
 			return fmt.Errorf("invalid persisted peer directory")
 		}
 		if _, exists := addresses[peer.ID]; exists {
 			return fmt.Errorf("duplicate persisted peer ID %q", peer.ID)
 		}
+		role := normalizeMemberRole(peer.Role)
+		if role != MemberVoter && role != MemberLearner {
+			return fmt.Errorf("invalid persisted peer role %q", peer.Role)
+		}
 		addresses[peer.ID] = peer.Address
+		roles[peer.ID] = role
 		peerIDs = append(peerIDs, peer.ID)
 	}
 	n.mu.Lock()
+	n.selfRole = normalizeMemberRole(persisted.SelfRole)
 	n.peers = peerIDs
 	n.peerAddresses = addresses
+	n.peerRoles = roles
 	n.mu.Unlock()
 	return nil
 }
@@ -311,13 +366,33 @@ func (n *Node) peerAddress(peerID string) string {
 }
 
 func (n *Node) PeerDirectory() []Peer {
+	return n.Membership().Peers
+}
+
+func (n *Node) Membership() Membership {
 	n.mu.RLock()
 	defer n.mu.RUnlock()
 	peers := make([]Peer, 0, len(n.peers))
 	for _, peerID := range n.peers {
-		peers = append(peers, Peer{ID: peerID, Address: n.peerAddresses[peerID]})
+		peers = append(peers, Peer{ID: peerID, Address: n.peerAddresses[peerID], Role: n.peerRoles[peerID]})
 	}
-	return peers
+	return Membership{SelfRole: n.selfRole, Peers: peers}
+}
+
+func (n *Node) IsVoter() bool {
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+	return n.selfRole == MemberVoter
+}
+
+func (n *Node) voterPeerIDsLocked() []string {
+	voters := make([]string, 0, len(n.peers))
+	for _, peerID := range n.peers {
+		if n.peerRoles[peerID] == MemberVoter {
+			voters = append(voters, peerID)
+		}
+	}
+	return voters
 }
 
 func (n *Node) NotLeaderError() *NotLeaderError {

@@ -28,8 +28,8 @@ func TestIDAwareNodePersistsPeerDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	peers := []Peer{
-		{ID: "node2", Address: "127.0.0.1:9002"},
-		{ID: "node3", Address: "127.0.0.1:9003"},
+		{ID: "node2", Address: "127.0.0.1:9002", Role: MemberVoter},
+		{ID: "node3", Address: "127.0.0.1:9003", Role: MemberVoter},
 	}
 	node, err := NewNodeWithRaftTransportPeers("node1", peers, storage, nil, make(chan ApplyMsg, 1), make(chan AppliedMsg, 1))
 	if err != nil {

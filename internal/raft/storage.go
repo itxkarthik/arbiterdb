@@ -27,9 +27,9 @@ type appendLogStorage interface {
 	AppendLog(entries []LogEntry) error
 }
 
-type peerDirectoryStorage interface {
-	SavePeerDirectory([]Peer) error
-	LoadPeerDirectory() ([]Peer, error)
+type membershipStorage interface {
+	SaveMembership(Membership) error
+	LoadMembership() (Membership, error)
 }
 
 type FileStorage struct {
@@ -97,31 +97,40 @@ func writeFileAtomic(path string, data []byte) error {
 	return directory.Sync()
 }
 
-func (s *FileStorage) SavePeerDirectory(peers []Peer) error {
+func (s *FileStorage) SaveMembership(membership Membership) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	data, err := json.Marshal(peers)
+	data, err := json.Marshal(membership)
 	if err != nil {
 		return err
 	}
 	return writeFileAtomic(s.membershipPath, data)
 }
 
-func (s *FileStorage) LoadPeerDirectory() ([]Peer, error) {
+func (s *FileStorage) LoadMembership() (Membership, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	data, err := os.ReadFile(s.membershipPath)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, ErrMembershipNotFound
+		return Membership{}, ErrMembershipNotFound
 	}
 	if err != nil {
-		return nil, err
+		return Membership{}, err
 	}
+	var membership Membership
+	if err := json.Unmarshal(data, &membership); err == nil {
+		if membership.Peers != nil || membership.SelfRole != "" {
+			membership.SelfRole = normalizeMemberRole(membership.SelfRole)
+			return membership, nil
+		}
+	}
+
+	// Compatibility with the initial peer-directory array format.
 	var peers []Peer
 	if err := json.Unmarshal(data, &peers); err != nil {
-		return nil, err
+		return Membership{}, err
 	}
-	return peers, nil
+	return Membership{SelfRole: MemberVoter, Peers: peers}, nil
 }
 
 func (s *FileStorage) SaveState(currentTerm uint64, votedFor string) error {

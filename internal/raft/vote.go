@@ -28,6 +28,11 @@ func (n *Node) handleRequestVoteLocked(req RequestVoteRequest) RequestVoteRespon
 	// The term may have changed after becoming follower, update response
 	response.Term = n.currentTerm
 
+	// Learners track terms but never grant votes or influence elections.
+	if n.selfRole != MemberVoter {
+		return response
+	}
+
 	if req.CandidateID == "" {
 		return response
 	}

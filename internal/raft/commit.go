@@ -6,7 +6,8 @@ func (n *Node) advanceCommitIndexLocked() {
 	}
 
 	lastLogIndex := n.lastLogIndexLocked()
-	majority := majorityFor(len(n.peers) + 1)
+	voters := n.voterPeerIDsLocked()
+	majority := majorityFor(len(voters) + 1)
 
 	for index := lastLogIndex; index > n.commitIndex; index-- {
 		entry, exists := n.entryAtIndexLocked(index)
@@ -20,7 +21,7 @@ func (n *Node) advanceCommitIndexLocked() {
 		}
 
 		replicaCount := 1 // Leader itself
-		for _, peer := range n.peers {
+		for _, peer := range voters {
 			if n.matchIndex[peer] >= index {
 				replicaCount++
 			}

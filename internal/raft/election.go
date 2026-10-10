@@ -28,6 +28,9 @@ func (n *Node) startElection() (uint64, error) {
 }
 
 func (n *Node) startElectionLocked() (uint64, error) {
+	if n.selfRole != MemberVoter {
+		return n.currentTerm, fmt.Errorf("%w: learner cannot start election", ErrInvalidStateTransition)
+	}
 	if n.state == StateLeader {
 		return n.currentTerm, fmt.Errorf(
 			"%w: Leader cannot start election",
@@ -63,6 +66,9 @@ func (n *Node) becomeLeader() error {
 }
 
 func (n *Node) becomeLeaderLocked() error {
+	if n.selfRole != MemberVoter {
+		return fmt.Errorf("%w: learner cannot become leader", ErrInvalidStateTransition)
+	}
 	if n.state != StateCandidate {
 		return fmt.Errorf(
 			"%w: node in state %s cannot become leader",
@@ -149,7 +155,7 @@ func (n *Node) runElection(ctx context.Context) {
 		LastLogTerm:  n.lastLogTermLocked(),
 	}
 
-	peers := append([]string(nil), n.peers...)
+	peers := n.voterPeerIDsLocked()
 	peerAddresses := make(map[string]string, len(peers))
 	for _, peerID := range peers {
 		peerAddresses[peerID] = n.peerAddressLocked(peerID)

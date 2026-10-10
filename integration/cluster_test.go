@@ -63,6 +63,10 @@ type processCluster struct {
 }
 
 func newProcessCluster(t *testing.T, snapshotThreshold uint64) *processCluster {
+	return newProcessClusterWithRoles(t, snapshotThreshold, nil)
+}
+
+func newProcessClusterWithRoles(t *testing.T, snapshotThreshold uint64, roles map[string]string) *processCluster {
 	t.Helper()
 	root := t.TempDir()
 	ids := []string{"node1", "node2", "node3"}
@@ -82,11 +86,12 @@ func newProcessCluster(t *testing.T, snapshotThreshold uint64) *processCluster {
 		peers := make([]config.Peer, 0, len(ids)-1)
 		for _, peerID := range ids {
 			if peerID != id {
-				peers = append(peers, config.Peer{ID: peerID, Address: addresses[peerID]})
+				peers = append(peers, config.Peer{ID: peerID, Address: addresses[peerID], Role: roles[peerID]})
 			}
 		}
 		cfg := config.NodeConfig{
 			NodeID:            id,
+			Role:              roles[id],
 			Address:           addresses[id],
 			Peers:             peers,
 			DataDir:           filepath.Join(root, "data", id),
@@ -370,6 +375,41 @@ func TestRealLeaderCannotCommitWithoutMajority(t *testing.T) {
 	}
 	if after.GetCommitIndex() != before.GetCommitIndex() || after.GetLastApplied() != before.GetLastApplied() {
 		t.Fatalf("isolated leader advanced progress: before=%+v after=%+v", before, after)
+	}
+}
+
+func TestRealLearnerReplicatesWithoutCountingTowardQuorum(t *testing.T) {
+	cluster := newProcessClusterWithRoles(t, 0, map[string]string{"node3": "learner"})
+	cluster.startAll()
+	leader := cluster.waitForLeader("")
+	if leader == "node3" {
+		t.Fatal("learner became leader")
+	}
+
+	cluster.put("learner-replication", "works")
+	cluster.waitApplied("node3", 1)
+	learnerStatus, err := cluster.status("node3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if learnerStatus.GetState() == "leader" {
+		t.Fatal("learner became leader after replication")
+	}
+
+	otherVoter := "node1"
+	if leader == otherVoter {
+		otherVoter = "node2"
+	}
+	cluster.stop(otherVoter)
+	client, err := transport.NewGRPCClient(cluster.addresses[leader])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 750*time.Millisecond)
+	defer cancel()
+	if success, err := client.Put(ctx, "learner-must-not-form-quorum", "no"); err == nil || success {
+		t.Fatalf("learner incorrectly formed quorum: success=%t error=%v", success, err)
 	}
 }
 
