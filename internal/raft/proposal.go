@@ -50,6 +50,12 @@ func (n *Node) Propose(ctx context.Context, command Command) (LogEntry, error) {
 		return LogEntry{}, err
 	}
 
+	if command.Type == CommandAddLearner {
+		if err := n.checkLearnerProposalLocked(Peer{ID: command.Key, Address: command.Value, Role: MemberLearner}); err != nil {
+			n.mu.Unlock()
+			return LogEntry{}, err
+		}
+	}
 	proposalTerm := n.currentTerm
 
 	entry, err := n.appendEntryLocked(command)

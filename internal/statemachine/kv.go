@@ -84,6 +84,9 @@ func (s *KVStateMachine) ApplyAt(index uint64, term uint64, command raft.Command
 
 func (s *KVStateMachine) applyWithoutWAL(command raft.Command) error {
 	switch command.Type {
+	case raft.CommandAddLearner:
+		// Raft applies the membership side effect after this durable WAL ACK.
+		return nil
 	case raft.CommandPut:
 		s.store.Put(command.Key, command.Value)
 		return nil

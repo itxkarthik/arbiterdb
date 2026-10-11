@@ -88,9 +88,14 @@ func (n *Node) CreateSnapshot(index uint64, data []byte) error {
 		return ErrSnapshotIndexMissing
 	}
 
+	learnerRecords, err := n.learnerSnapshotLocked(index)
+	if err != nil {
+		return err
+	}
 	if err := n.snapshotStore.Save(snapshot.Snapshot{
-		Metadata: snapshot.Metadata{LastIncludedIndex: index, LastIncludedTerm: entry.Term},
-		Data:     append([]byte(nil), data...),
+		Metadata:       snapshot.Metadata{LastIncludedIndex: index, LastIncludedTerm: entry.Term},
+		Data:           append([]byte(nil), data...),
+		LearnerRecords: learnerRecords,
 	}); err != nil {
 		return fmt.Errorf("save snapshot: %w", err)
 	}

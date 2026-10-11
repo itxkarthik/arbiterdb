@@ -34,8 +34,9 @@ func normalizeMemberRole(role MemberRole) MemberRole {
 func (p Peer) IsVoter() bool { return normalizeMemberRole(p.Role) == MemberVoter }
 
 type Membership struct {
-	SelfRole MemberRole `json:"self_role"`
-	Peers    []Peer     `json:"peers"`
+	SelfRole       MemberRole      `json:"self_role"`
+	Peers          []Peer          `json:"peers"`
+	LearnerRecords []LearnerRecord `json:"learner_records,omitempty"`
 }
 
 type Status struct {
@@ -49,14 +50,16 @@ type Status struct {
 }
 
 type Node struct {
-	mu sync.RWMutex
+	mu             sync.RWMutex
+	membershipGate chan struct{}
 
-	id            string
-	selfRole      MemberRole
-	peers         []string // Stable peer IDs; never use these as network addresses.
-	peerAddresses map[string]string
-	peerRoles     map[string]MemberRole
-	leaderID      string
+	id             string
+	selfRole       MemberRole
+	peers          []string // Stable peer IDs; never use these as network addresses.
+	peerAddresses  map[string]string
+	peerRoles      map[string]MemberRole
+	learnerRecords []LearnerRecord
+	leaderID       string
 
 	state       State
 	currentTerm uint64
@@ -143,6 +146,7 @@ func newNodeWithMembership(id string, selfRole MemberRole, peers []string, peerA
 	}
 	return &Node{
 		id:                    id,
+		membershipGate:        make(chan struct{}, 1),
 		selfRole:              normalizeMemberRole(selfRole),
 		peers:                 append([]string(nil), peers...),
 		peerAddresses:         addresses,
@@ -181,8 +185,8 @@ func NewNodeWithRaftTransport(id string, peers []string, storage Storage, transp
 }
 
 // NewNodeWithRaftTransportPeers creates a node with stable peer identities
-// separated from their transport endpoints. All supplied peers are voters;
-// learner support will build on this persisted identity directory.
+// separated from their transport endpoints. The local node defaults to voter;
+// peer roles are taken from the supplied directory.
 func NewNodeWithRaftTransportPeers(id string, peers []Peer, storage Storage, transport RaftTransport, applyCh chan ApplyMsg, appliedCh chan AppliedMsg) (*Node, error) {
 	return NewNodeWithRaftTransportMembership(id, MemberVoter, peers, storage, transport, applyCh, appliedCh)
 }
@@ -240,6 +244,9 @@ func (n *Node) loadOrPersistPeerDirectory() error {
 	if err != nil {
 		return err
 	}
+	if role := normalizeMemberRole(persisted.SelfRole); role != MemberVoter && role != MemberLearner {
+		return fmt.Errorf("invalid persisted self role %q", persisted.SelfRole)
+	}
 	addresses := make(map[string]string, len(persisted.Peers))
 	roles := make(map[string]MemberRole, len(persisted.Peers))
 	peerIDs := make([]string, 0, len(persisted.Peers))
@@ -260,6 +267,7 @@ func (n *Node) loadOrPersistPeerDirectory() error {
 	}
 	n.mu.Lock()
 	n.selfRole = normalizeMemberRole(persisted.SelfRole)
+	n.learnerRecords = append([]LearnerRecord(nil), persisted.LearnerRecords...)
 	n.peers = peerIDs
 	n.peerAddresses = addresses
 	n.peerRoles = roles
@@ -372,11 +380,15 @@ func (n *Node) PeerDirectory() []Peer {
 func (n *Node) Membership() Membership {
 	n.mu.RLock()
 	defer n.mu.RUnlock()
+	return n.membershipLocked()
+}
+
+func (n *Node) membershipLocked() Membership {
 	peers := make([]Peer, 0, len(n.peers))
 	for _, peerID := range n.peers {
 		peers = append(peers, Peer{ID: peerID, Address: n.peerAddresses[peerID], Role: n.peerRoles[peerID]})
 	}
-	return Membership{SelfRole: n.selfRole, Peers: peers}
+	return Membership{SelfRole: n.selfRole, Peers: peers, LearnerRecords: append([]LearnerRecord(nil), n.learnerRecords...)}
 }
 
 func (n *Node) IsVoter() bool {

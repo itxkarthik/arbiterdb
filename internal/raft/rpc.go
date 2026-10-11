@@ -42,6 +42,7 @@ type InstallSnapshotRequest struct {
 	LastIncludedIndex uint64
 	LastIncludedTerm  uint64
 	Data              []byte
+	LearnerRecords    []byte
 }
 type InstallSnapshotResponse struct{ Term uint64 }
 type InstallSnapshotTransport interface {

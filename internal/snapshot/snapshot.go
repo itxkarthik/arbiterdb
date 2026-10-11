@@ -17,8 +17,9 @@ type Metadata struct {
 }
 
 type Snapshot struct {
-	Metadata Metadata `json:"metadata"`
-	Data     []byte   `json:"data"`
+	Metadata       Metadata `json:"metadata"`
+	Data           []byte   `json:"data"`
+	LearnerRecords []byte   `json:"learner_records,omitempty"`
 }
 
 type Store interface {

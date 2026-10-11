@@ -76,6 +76,8 @@ func (s *testKVStateMachine) Apply(command Command) error {
 	defer s.mu.Unlock()
 
 	switch command.Type {
+	case CommandAddLearner:
+		return nil
 	case CommandPut:
 		s.data[command.Key] = command.Value
 	case CommandDelete:

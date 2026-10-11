@@ -29,6 +29,7 @@ const (
 	CommandUnknown CommandType = iota
 	CommandPut
 	CommandDelete
+	CommandAddLearner
 )
 
 func (c CommandType) String() string {
@@ -37,6 +38,8 @@ func (c CommandType) String() string {
 		return "PUT"
 	case CommandDelete:
 		return "DELETE"
+	case CommandAddLearner:
+		return "ADD_LEARNER"
 	default:
 		return "UNKNOWN"
 	}
@@ -55,6 +58,8 @@ func (c Command) Validate() error {
 	}
 
 	switch c.Type {
+	case CommandAddLearner:
+		return validateLearner(Peer{ID: c.Key, Address: c.Value, Role: MemberLearner})
 	case CommandPut:
 		if c.Key == "" {
 			return fmt.Errorf("key is required")

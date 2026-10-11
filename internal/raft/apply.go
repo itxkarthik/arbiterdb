@@ -70,6 +70,15 @@ func (n *Node) runApplyLoop(ctx context.Context) {
 			n.recordApplyError(fmt.Errorf("invalid apply order: last applied %d, entry index %d", n.lastApplied, entry.Index))
 			return
 		}
+		if entry.Command.Type == CommandAddLearner {
+			record := LearnerRecord{Index: entry.Index, Peer: Peer{ID: entry.Command.Key, Address: entry.Command.Value, Role: MemberLearner}}
+			if err := n.applyLearnerLocked(record); err != nil {
+				n.applyErr = err
+				n.notifyProgressLocked()
+				n.mu.Unlock()
+				return
+			}
+		}
 		if progressStorage, ok := n.storage.(appliedIndexStorage); ok {
 			if err := progressStorage.SaveAppliedIndex(entry.Index); err != nil {
 				n.applyErr = fmt.Errorf("persist applied index %d: %w", entry.Index, err)

@@ -47,6 +47,11 @@ func (n *Node) HandleInstallSnapshot(req InstallSnapshotRequest) (InstallSnapsho
 			return response, err
 		}
 	}
+	if _, err := decodeLearnerRecords(req.LearnerRecords, req.LastIncludedIndex); err != nil {
+		response := InstallSnapshotResponse{Term: n.currentTerm}
+		n.mu.Unlock()
+		return response, err
+	}
 	if n.snapshotStore == nil {
 		response := InstallSnapshotResponse{Term: n.currentTerm}
 		n.mu.Unlock()
@@ -78,7 +83,8 @@ func (n *Node) HandleInstallSnapshot(req InstallSnapshotRequest) (InstallSnapsho
 			LastIncludedIndex: req.LastIncludedIndex,
 			LastIncludedTerm:  req.LastIncludedTerm,
 		},
-		Data: data,
+		Data:           data,
+		LearnerRecords: append([]byte(nil), req.LearnerRecords...),
 	}); err != nil {
 		return InstallSnapshotResponse{Term: n.CurrentTerm()}, fmt.Errorf("save installed snapshot: %w", err)
 	}
@@ -100,6 +106,9 @@ func (n *Node) HandleInstallSnapshot(req InstallSnapshotRequest) (InstallSnapsho
 		return InstallSnapshotResponse{Term: n.currentTerm}, nil
 	}
 
+	if err := n.restoreLearnersLocked(req.LearnerRecords, req.LastIncludedIndex); err != nil {
+		return InstallSnapshotResponse{Term: n.currentTerm}, err
+	}
 	remaining := n.remainingAfterSnapshotLocked(req.LastIncludedIndex, req.LastIncludedTerm)
 	if err := n.persistLogEntriesLocked(remaining); err != nil {
 		return InstallSnapshotResponse{Term: n.currentTerm}, fmt.Errorf("persist log after installed snapshot: %w", err)

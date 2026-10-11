@@ -121,6 +121,7 @@ func (n *Node) buildInstallSnapshotRequest(peer string) (InstallSnapshotRequest,
 		LastIncludedIndex: index,
 		LastIncludedTerm:  snapshotTerm,
 		Data:              append([]byte(nil), saved.Data...),
+		LearnerRecords:    append([]byte(nil), saved.LearnerRecords...),
 	}, transport, term, true
 }
 
