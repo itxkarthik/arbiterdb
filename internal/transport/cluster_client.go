@@ -115,6 +115,18 @@ func (c *ClusterClient) Delete(ctx context.Context, key string) (bool, error) {
 type writeOperation func(context.Context, api.KVServiceClient, ...grpc.CallOption) error
 
 func (c *ClusterClient) executeWrite(ctx context.Context, operation writeOperation) error {
+	return c.executeTarget(ctx, func(ctx context.Context, address string, options ...grpc.CallOption) error {
+		client, err := c.clientFor(address)
+		if err != nil {
+			return err
+		}
+		return operation(ctx, client, options...)
+	})
+}
+
+type targetOperation func(context.Context, string, ...grpc.CallOption) error
+
+func (c *ClusterClient) executeTarget(ctx context.Context, operation targetOperation) error {
 	attempted := make(map[string]bool)
 	target := c.initialTarget()
 	maxAttempts := len(c.addresses) + 2
@@ -131,23 +143,20 @@ func (c *ClusterClient) executeWrite(ctx context.Context, operation writeOperati
 		}
 		attempted[target] = true
 
-		client, err := c.clientFor(target)
+		var headers metadata.MD
+		err := operation(ctx, target, grpc.Header(&headers))
 		if err == nil {
-			var headers metadata.MD
-			err = operation(ctx, client, grpc.Header(&headers))
-			if err == nil {
-				c.setLeader(target)
-				return nil
-			}
-			if leader, hinted := leaderHint(err, headers); hinted && leader != "" {
-				c.setLeader(leader)
-				target = leader
-				attempted[leader] = false
-			} else if !retryable(err) {
-				return err
-			} else {
-				target = ""
-			}
+			c.setLeader(target)
+			return nil
+		}
+		if leader, hinted := leaderHint(err, headers); hinted && leader != "" {
+			c.setLeader(leader)
+			target = leader
+			attempted[leader] = false
+		} else if !retryable(err) {
+			return err
+		} else {
+			target = ""
 		}
 
 		if err := waitRetry(ctx, retryDelay(attempt)); err != nil {

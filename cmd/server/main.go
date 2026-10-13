@@ -56,11 +56,13 @@ func run(cfg config.NodeConfig) error {
 		return fmt.Errorf("create snapshot store: %w", err)
 	}
 	lastIncludedIndex := uint64(0)
+	var snapshotLearners []byte
 	if savedSnapshot, err := snapshotStore.Load(); err == nil {
 		if err := machine.RestoreSnapshot(savedSnapshot.Data); err != nil {
 			return fmt.Errorf("restore state-machine snapshot: %w", err)
 		}
 		lastIncludedIndex = savedSnapshot.Metadata.LastIncludedIndex
+		snapshotLearners = savedSnapshot.LearnerRecords
 	} else if !errors.Is(err, snapshot.ErrNotFound) {
 		return fmt.Errorf("load snapshot: %w", err)
 	}
@@ -88,6 +90,9 @@ func run(cfg config.NodeConfig) error {
 	node, err := raft.NewNodeWithRaftTransportMembership(cfg.NodeID, raft.MemberRole(cfg.Role), peers, storage, raftTransport, applyCh, appliedCh)
 	if err != nil {
 		return fmt.Errorf("create Raft node: %w", err)
+	}
+	if err := node.RestoreSnapshotLearners(snapshotLearners, lastIncludedIndex); err != nil {
+		return fmt.Errorf("restore snapshot membership: %w", err)
 	}
 	node.SetLogger(log.Default())
 	node.SetLeaderAddresses(leaderAddresses)
@@ -121,6 +126,7 @@ func run(cfg config.NodeConfig) error {
 	server := grpc.NewServer()
 	api.RegisterKVServiceServer(server, transport.NewGRPCServer(store, node))
 	api.RegisterRaftServiceServer(server, transport.NewRaftGRPCServer(node))
+	api.RegisterAdminServiceServer(server, transport.NewAdminGRPCServer(node))
 	go node.Run(ctx)
 	if metricsServer != nil {
 		go func() {

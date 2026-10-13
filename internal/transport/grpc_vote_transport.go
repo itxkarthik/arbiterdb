@@ -128,6 +128,7 @@ func (t *GRPCVoteTransport) InstallSnapshot(ctx context.Context, peer string, re
 		LastIncludedIndex: req.LastIncludedIndex,
 		LastIncludedTerm:  req.LastIncludedTerm,
 		Data:              append([]byte(nil), req.Data...),
+		LearnerRecords:    append([]byte(nil), req.LearnerRecords...),
 	})
 	if err != nil {
 		return raft.InstallSnapshotResponse{}, fmt.Errorf("install snapshot on peer %q: %w", peer, err)

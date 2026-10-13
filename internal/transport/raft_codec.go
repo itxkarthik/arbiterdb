@@ -14,6 +14,7 @@ func raftLogEntryToProto(entry raft.LogEntry) *api.RaftLogEntry {
 		CommandType: raftCommandTypeToProto(entry.Command.Type),
 		Key:         entry.Command.Key,
 		Value:       entry.Command.Value,
+		RequestId:   entry.Command.RequestID,
 	}
 }
 
@@ -32,9 +33,10 @@ func protoLogEntryToRaft(entry *api.RaftLogEntry) (raft.LogEntry, error) {
 		Index: entry.GetIndex(),
 		Term:  entry.GetTerm(),
 		Command: raft.Command{
-			Type:  commandType,
-			Key:   entry.GetKey(),
-			Value: entry.GetValue(),
+			RequestID: entry.GetRequestId(),
+			Type:      commandType,
+			Key:       entry.GetKey(),
+			Value:     entry.GetValue(),
 		},
 	}, nil
 }
@@ -45,6 +47,8 @@ func raftCommandTypeToProto(commandType raft.CommandType) api.RaftCommandType {
 		return api.RaftCommandType_RAFT_COMMAND_PUT
 	case raft.CommandDelete:
 		return api.RaftCommandType_RAFT_COMMAND_DELETE
+	case raft.CommandAddLearner:
+		return api.RaftCommandType_RAFT_COMMAND_ADD_LEARNER
 	default:
 		return api.RaftCommandType_RAFT_COMMAND_UNKNOWN
 	}
@@ -56,6 +60,8 @@ func protoCommandTypeToRaft(commandType api.RaftCommandType) (raft.CommandType, 
 		return raft.CommandPut, nil
 	case api.RaftCommandType_RAFT_COMMAND_DELETE:
 		return raft.CommandDelete, nil
+	case api.RaftCommandType_RAFT_COMMAND_ADD_LEARNER:
+		return raft.CommandAddLearner, nil
 	default:
 		return raft.CommandUnknown, fmt.Errorf("unknown command type: %v", commandType)
 	}

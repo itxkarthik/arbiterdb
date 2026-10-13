@@ -87,6 +87,32 @@ func run() error {
 		fmt.Println("DELETE operation succeeded")
 	case "STATUS":
 		return printStatus(ctx, nodes)
+	case "MEMBERS":
+		client, err := transport.NewClusterClient(nodes)
+		if err != nil {
+			return err
+		}
+		defer client.Close()
+
+		response, err := client.ListMembers(ctx)
+		if err != nil {
+			return formatRPCError(err)
+		}
+		fmt.Printf("self_id=%s self_role=%s\n", response.GetSelfId(), response.GetSelfRole())
+		for _, member := range response.GetMembers() {
+			fmt.Printf("id=%s address=%s role=%s\n", member.GetId(), member.GetAddress(), member.GetRole())
+		}
+	case "ADD-LEARNER":
+		client, err := transport.NewClusterClient(nodes)
+		if err != nil {
+			return err
+		}
+		defer client.Close()
+
+		if err := client.AddLearner(ctx, args[1], args[2]); err != nil {
+			return formatRPCError(err)
+		}
+		fmt.Println("ADD-LEARNER operation succeeded")
 	default:
 		return fmt.Errorf("unknown command: %s", args[0])
 	}
@@ -145,7 +171,7 @@ func printStatus(ctx context.Context, nodes []string) error {
 
 func validateCommand(args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: client [--nodes address[,address...]] PUT key value | GET key | DELETE key | STATUS")
+		return fmt.Errorf("usage: client [--nodes address[,address...]] PUT key value | GET key | DELETE key | STATUS | MEMBERS | ADD-LEARNER nodeID address")
 	}
 
 	switch strings.ToUpper(args[0]) {
@@ -161,9 +187,13 @@ func validateCommand(args []string) error {
 		if len(args) != 2 {
 			return fmt.Errorf("usage: client DELETE key")
 		}
-	case "STATUS":
+	case "STATUS", "MEMBERS":
 		if len(args) != 1 {
-			return fmt.Errorf("usage: client STATUS")
+			return fmt.Errorf("usage: client %s", strings.ToUpper(args[0]))
+		}
+	case "ADD-LEARNER":
+		if len(args) != 3 {
+			return fmt.Errorf("usage: client ADD-LEARNER nodeID address")
 		}
 	default:
 		return fmt.Errorf("unknown command: %s", args[0])
