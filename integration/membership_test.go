@@ -1,0 +1,152 @@
+package integration_test
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/itxkarthik/arbiterdb/api"
+	"github.com/itxkarthik/arbiterdb/config"
+	"github.com/itxkarthik/arbiterdb/internal/kv"
+	"github.com/itxkarthik/arbiterdb/internal/snapshot"
+	"github.com/itxkarthik/arbiterdb/internal/statemachine"
+	"github.com/itxkarthik/arbiterdb/internal/transport"
+	"github.com/itxkarthik/arbiterdb/internal/wal"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+)
+
+func membersAt(t *testing.T, address string) (*api.ListMembersResponse, error) {
+	t.Helper()
+	conn, err := grpc.NewClient(address, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	return api.NewAdminServiceClient(conn).ListMembers(ctx, &api.ListMembersRequest{})
+}
+
+func TestRealClusterDynamicallyAddsLearnerAndRetainsItAfterFailover(t *testing.T) {
+	cluster := newProcessCluster(t, 2)
+	cluster.startAll()
+	leader := cluster.waitForLeader("")
+	cluster.put("before-join", "preserved")
+	cluster.put("snapshot-prefix", "preserved")
+
+	address := freeAddress(t)
+	peers := make([]config.Peer, 0, 3)
+	for _, id := range []string{"node1", "node2", "node3"} {
+		peers = append(peers, config.Peer{ID: id, Address: cluster.addresses[id]})
+	}
+	cfg := config.NodeConfig{NodeID: "node4", Role: "learner", Address: address, Peers: peers, DataDir: filepath.Join(cluster.root, "data", "node4")}
+	data, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(cluster.root, "node4.json")
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	cluster.configs["node4"] = path
+	cluster.addresses["node4"] = address
+
+	// Start on a follower to exercise the admin leader-redirect path.
+	addresses := cluster.addressList()
+	for _, id := range []string{"node1", "node2", "node3"} {
+		if id != leader {
+			addresses = append([]string{cluster.addresses[id]}, addresses...)
+			break
+		}
+	}
+	client, err := transport.NewClusterClient(addresses)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+	if err := client.AddLearner(ctx, "node4", address); err != nil {
+		t.Fatal(err)
+	}
+	// A retry is idempotent, including after a caller lost the first response.
+	if err := client.AddLearner(ctx, "node4", address); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"node1", "node2", "node3"} {
+		eventually(t, 8*time.Second, func() bool {
+			members, err := membersAt(t, cluster.addresses[id])
+			if err != nil {
+				return false
+			}
+			for _, member := range members.GetMembers() {
+				if member.GetId() == "node4" && member.GetRole() == "learner" {
+					return true
+				}
+			}
+			return false
+		})
+	}
+	cluster.put("snapshot-with-member", "preserved")
+	// Compact the learner-registration command before the learner even starts.
+	eventually(t, 8*time.Second, func() bool {
+		store, err := snapshot.NewFileStore(filepath.Join(cluster.root, "data", leader, "snapshot"))
+		if err != nil {
+			return false
+		}
+		saved, err := store.Load()
+		return err == nil && saved.Metadata.LastIncludedIndex >= 4 && len(saved.LearnerRecords) > 0
+	})
+	cluster.start("node4")
+	cluster.waitApplied("node4", 4)
+	installed, err := snapshot.NewFileStore(filepath.Join(cfg.DataDir, "snapshot"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := installed.Load()
+	if err != nil || saved.Metadata.LastIncludedIndex < 4 {
+		t.Fatalf("learner did not install snapshot: %+v error=%v", saved, err)
+	}
+
+	cluster.kill(leader)
+	_ = cluster.waitForLeader(leader)
+	cluster.put("after-join-failover", "preserved")
+	cluster.waitApplied("node4", 5)
+	cluster.stop("node4")
+	cluster.start("node4")
+	cluster.waitApplied("node4", 5)
+	members, err := membersAt(t, address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if members.GetSelfRole() != "learner" {
+		t.Fatalf("restarted role = %s", members.GetSelfRole())
+	}
+	// Verify local recovered state, not a GET redirected to a different node.
+	cluster.stop("node4")
+	machineStore, err := snapshot.NewFileStore(filepath.Join(cfg.DataDir, "snapshot"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	recovered, err := machineStore.Load()
+	if err != nil || len(recovered.LearnerRecords) == 0 {
+		t.Fatalf("snapshot lost learner records: %v", err)
+	}
+	store := kv.NewStore()
+	machine := statemachine.NewKVStateMachine(store, wal.NewWAL(filepath.Join(cfg.DataDir, "wal.log")))
+	if err := machine.RestoreSnapshot(recovered.Data); err != nil {
+		t.Fatal(err)
+	}
+	if err := machine.RecoverAfter(recovered.Metadata.LastIncludedIndex); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"before-join", "snapshot-prefix", "snapshot-with-member", "after-join-failover"} {
+		if value, ok := store.Get(key); !ok || value != "preserved" {
+			t.Fatalf("learner recovered %s=%q, exists=%t", key, value, ok)
+		}
+	}
+}

@@ -199,14 +199,19 @@ func (c *processCluster) kill(id string) {
 }
 
 func (c *processCluster) stopAll() {
-	for _, id := range []string{"node1", "node2", "node3"} {
+	c.mu.Lock()
+	ids := make([]string, 0, len(c.processes))
+	for id := range c.processes {
+		ids = append(ids, id)
+	}
+	c.mu.Unlock()
+	for _, id := range ids {
 		c.stop(id)
 	}
 }
 
 func (c *processCluster) dumpLogs() {
-	ids := []string{"node1", "node2", "node3"}
-	for _, id := range ids {
+	for id := range c.configs {
 		path := filepath.Join(c.root, id+".log")
 		data, err := os.ReadFile(path)
 		if err == nil {
