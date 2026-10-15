@@ -285,12 +285,50 @@ make stop-cluster   # stop local nodes and retain data
 make reset-cluster  # delete local cluster data
 ```
 
+## Add a non-voting learner at runtime
+
+Build the latest server and CLI (`make build`), then start the original three-node cluster. A new process must explicitly start with `"role": "learner"`, a unique ID/address/data directory, and the three existing voters as its bootstrap peers. For example, save this as `config/node4.json`:
+
+```json
+{
+  "node_id": "node4",
+  "role": "learner",
+  "address": "localhost:8083",
+  "data_dir": "data/node4",
+  "peers": [
+    {"id": "node1", "address": "localhost:8080"},
+    {"id": "node2", "address": "localhost:8081"},
+    {"id": "node3", "address": "localhost:8082"}
+  ]
+}
+```
+
+Run that process in a separate terminal:
+
+```bash
+./bin/arbiterdb-server --config config/node4.json
+```
+
+Register it with the existing cluster:
+
+```bash
+./bin/arbiterdb --nodes localhost:8080,localhost:8081,localhost:8082 add-learner node4 localhost:8083
+./bin/arbiterdb --nodes localhost:8080,localhost:8081,localhost:8082 members
+./bin/arbiterdb --nodes localhost:8083 status
+```
+
+Registration is a replicated command committed by the existing voter quorum, not a local peer-list mutation. Repeating the same ID/address is idempotent; conflicting IDs/addresses are rejected. Registration survives leader failover and is retained in snapshots. Success means registration has committed and applied, **not** that the learner has already caught up; observe its applied index separately.
+
+`members` reports the first bootstrap node's local view, which can briefly lag the leader. Learners cannot vote, lead, or contribute to quorum. No automatic promotion, voter addition, or member removal is supported yet. The original cluster scripts only manage node1â€“node3; stop node4 separately and retain its data directory for recovery.
+
+The administrative service currently shares the unauthenticated gRPC listener. Use it only on a trusted local/private network.
+
 ## Current limitations
 
 ArbiterDB is a systems-learning project, not a production database. Current limitations include:
 
-- static cluster membership; nodes cannot yet be safely added or removed at runtime;
-- no learner/non-voting node role or joint-consensus membership changes;
+- the voter set is static; dynamic addition is supported only for non-voting learners;
+- no learner promotion, member removal, or joint-consensus voter changes;
 - unary whole-snapshot transfer rather than chunked streaming;
 - no snapshot checksum, compression, or resume support;
 - no ReadIndex-based linearizable read implementation;
@@ -303,7 +341,7 @@ Dynamic membership must be implemented as committed Raft configuration changesâ€
 ## Roadmap
 
 - Fault-injection and multi-process integration testing
-- Learner nodes and safe dynamic membership changes
+- Learner catch-up verification and joint-consensus promotion/removal
 - Chunked snapshot transfer with checksums
 - ReadIndex-based linearizable reads
 - TLS and administrative API separation
