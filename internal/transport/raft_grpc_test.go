@@ -17,7 +17,7 @@ import (
 
 const raftTestBufferSize = 1024 * 1024
 
-func TestGRPCVoteTransportRequestVote(t *testing.T) {
+func TestGRPCRaftTransportRequestVote(t *testing.T) {
 	listener := bufconn.Listen(raftTestBufferSize)
 
 	follower := newTestRaftNode(t, "node2", nil)
@@ -52,7 +52,7 @@ func TestGRPCVoteTransportRequestVote(t *testing.T) {
 		return listener.DialContext(ctx)
 	}
 
-	voteTransport := NewGRPCVoteTransport(
+	voteTransport := NewGRPCRaftTransport(
 		grpc.WithContextDialer(dialer),
 		grpc.WithTransportCredentials(
 			insecure.NewCredentials(),
@@ -115,7 +115,7 @@ func TestGRPCVoteTransportRequestVote(t *testing.T) {
 	}
 }
 
-func TestGRPCVoteTransportRejectsSecondCandidate(
+func TestGRPCRaftTransportRejectsSecondCandidate(
 	t *testing.T,
 ) {
 	listener := bufconn.Listen(raftTestBufferSize)
@@ -144,7 +144,7 @@ func TestGRPCVoteTransportRejectsSecondCandidate(
 		return listener.DialContext(ctx)
 	}
 
-	voteTransport := NewGRPCVoteTransport(
+	voteTransport := NewGRPCRaftTransport(
 		grpc.WithContextDialer(dialer),
 		grpc.WithTransportCredentials(
 			insecure.NewCredentials(),

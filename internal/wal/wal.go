@@ -1,3 +1,5 @@
+// Package wal implements the append-only, fsync-on-write log used to recover
+// the state machine after a restart.
 package wal
 
 import (

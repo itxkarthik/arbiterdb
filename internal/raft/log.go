@@ -1,7 +1,5 @@
 package raft
 
-import "fmt"
-
 func (n *Node) appendEntry(command Command) (LogEntry, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -66,24 +64,6 @@ func (n *Node) LogEntries() []LogEntry {
 	copy(entries, n.log)
 
 	return entries
-}
-
-func (n *Node) validateProgressLocked() error {
-	lastLogIndex := n.lastLogIndexLocked()
-
-	if n.commitIndex > lastLogIndex {
-		return fmt.Errorf(
-			"commit index %d exceeds last log index %d", n.commitIndex, lastLogIndex,
-		)
-	}
-
-	if n.lastApplied > n.commitIndex {
-		return fmt.Errorf(
-			"last applied index %d exceeds commit index %d", n.lastApplied, n.commitIndex,
-		)
-	}
-
-	return nil
 }
 
 func (n *Node) entryAtIndexLocked(index uint64) (LogEntry, bool) {

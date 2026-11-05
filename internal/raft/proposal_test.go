@@ -215,7 +215,7 @@ func TestProposalWaitsUntilEntryIsApplied(
 func TestProposalReturnsWhenLeadershipIsLost(
 	t *testing.T,
 ) {
-	node := newTestNode(t, 
+	node := newTestNode(t,
 		"node1",
 		[]string{"node2"},
 	)

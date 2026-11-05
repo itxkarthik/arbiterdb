@@ -6,7 +6,7 @@ import (
 	"fmt"
 )
 
-var ErrApplyChannelUnavailable = errors.New("Raft apply channels are not configured")
+var ErrApplyChannelUnavailable = errors.New("raft apply channels are not configured")
 
 // runApplyLoop delivers committed entries in log order and advances lastApplied
 // only after the application acknowledges durable application.
@@ -33,7 +33,7 @@ func (n *Node) runApplyLoop(ctx context.Context) {
 			return
 		}
 
-		msg := ApplyMsg{Index: entry.Index, Term: entry.Term, Command: entry.Command}
+		msg := ApplyMsg(entry)
 		select {
 		case <-ctx.Done():
 			return
@@ -46,7 +46,7 @@ func (n *Node) runApplyLoop(ctx context.Context) {
 			return
 		case ack, ok := <-n.appliedCh:
 			if !ok {
-				n.recordApplyError(errors.New("Raft applied channel was closed"))
+				n.recordApplyError(errors.New("raft applied channel was closed"))
 				return
 			}
 			applied = ack

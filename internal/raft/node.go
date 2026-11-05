@@ -1,3 +1,5 @@
+// Package raft implements Raft consensus: leader election, log replication,
+// commitment, persistence, snapshots, and non-voting learner membership.
 package raft
 
 import (

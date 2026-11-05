@@ -20,7 +20,6 @@ func (n *Node) replicateToAll(ctx context.Context) {
 	var wg sync.WaitGroup
 
 	for _, peer := range peers {
-		peer := peer
 		wg.Go(func() {
 			n.replicateToPeer(ctx, peer)
 		})

@@ -194,7 +194,7 @@ Run with the Go race detector:
 make race
 ```
 
-Run vet and tests together:
+Run every pre-commit gate (gofmt check, vet, staticcheck, race tests):
 
 ```bash
 make check
@@ -274,11 +274,16 @@ The in-memory Raft benchmark intentionally excludes gRPC and disk latency. The d
 ## Build and development commands
 
 ```bash
+make help           # list all targets
 make build          # build server and CLI
 make test           # run unit and cluster tests
 make race           # run tests with race detection
 make vet            # run go vet
-make check          # run vet and tests
+make fmt            # gofmt all Go files in place
+make fmt-check      # fail if any file is not gofmt-formatted
+make lint           # run staticcheck (pinned version)
+make tidy           # tidy go.mod and go.sum
+make check          # fmt-check, vet, lint, and race tests
 make benchmark      # run reproducible benchmarks
 make cluster        # build and start three local nodes
 make stop-cluster   # stop local nodes and retain data

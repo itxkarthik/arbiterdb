@@ -1,3 +1,5 @@
+// Package snapshot provides atomic file-backed storage for state-machine
+// snapshots and their Raft boundary metadata.
 package snapshot
 
 import (

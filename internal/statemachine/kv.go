@@ -1,3 +1,5 @@
+// Package statemachine applies committed Raft commands to the KV store through
+// a write-ahead log, with request-ID deduplication and snapshot support.
 package statemachine
 
 import (
@@ -13,7 +15,7 @@ import (
 )
 
 var (
-	ErrStoreUnavailable = errors.New("KV Store is not configured")
+	ErrStoreUnavailable = errors.New("KV store is not configured")
 	ErrWALUnavailable   = errors.New("WAL is not configured")
 )
 

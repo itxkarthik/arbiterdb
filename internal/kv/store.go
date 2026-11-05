@@ -1,3 +1,5 @@
+// Package kv provides the concurrent in-memory key-value store that backs the
+// replicated state machine.
 package kv
 
 import (

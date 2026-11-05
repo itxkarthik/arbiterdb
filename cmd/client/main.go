@@ -1,3 +1,6 @@
+// Command arbiterdb is the cluster-aware command-line client for ArbiterDB.
+// It locates the leader, follows redirects, and retries writes with a stable
+// request ID.
 package main
 
 import (

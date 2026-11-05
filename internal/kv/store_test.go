@@ -1,9 +1,9 @@
 package kv
 
 import (
+	"fmt"
 	"sync"
 	"testing"
-	"fmt"
 )
 
 func TestPutAndGet(t *testing.T) {
@@ -70,7 +70,7 @@ func TestConcurrentAccess(t *testing.T) {
 	s := NewStore()
 
 	var wg sync.WaitGroup
-	
+
 	for i := range 100 {
 		wg.Go(func() {
 			key := fmt.Sprintf("key-%d", i)

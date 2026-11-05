@@ -5,7 +5,7 @@ import (
 	"fmt"
 )
 
-func (n *Node) notifyProgressLocked()  {
+func (n *Node) notifyProgressLocked() {
 	if n.progressCh == nil {
 		n.progressCh = make(chan struct{})
 		return

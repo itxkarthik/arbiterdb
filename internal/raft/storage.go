@@ -10,8 +10,8 @@ import (
 )
 
 var (
-	ErrStorageUnavailable = errors.New("Raft storage is not configured")
-	ErrMembershipNotFound = errors.New("Raft membership not found")
+	ErrStorageUnavailable = errors.New("raft storage is not configured")
+	ErrMembershipNotFound = errors.New("raft membership not found")
 )
 
 type Storage interface {
@@ -402,10 +402,6 @@ func (n *Node) SetStorage(storage Storage) error {
 	n.lastApplied = lastApplied
 	n.commitIndex = lastApplied
 	return nil
-}
-
-func validateLogEntries(entries []LogEntry) error {
-	return validateLogEntriesFrom(entries, 0)
 }
 
 func validateLogEntriesFrom(entries []LogEntry, baseIndex uint64) error {

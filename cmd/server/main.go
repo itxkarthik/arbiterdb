@@ -1,3 +1,5 @@
+// Command arbiterdb-server runs one ArbiterDB node: the Raft core, the
+// durable KV state machine, and the client, Raft, and admin gRPC services.
 package main
 
 import (
@@ -85,7 +87,7 @@ func run(cfg config.NodeConfig) error {
 	appliedCh := make(chan raft.AppliedMsg, 128)
 	snapshotRequestCh := make(chan raft.SnapshotRequest, 1)
 	snapshotApplyCh := make(chan raft.SnapshotApplyMsg, 1)
-	raftTransport := transport.NewGRPCVoteTransport()
+	raftTransport := transport.NewGRPCRaftTransport()
 	defer raftTransport.Close()
 	node, err := raft.NewNodeWithRaftTransportMembership(cfg.NodeID, raft.MemberRole(cfg.Role), peers, storage, raftTransport, applyCh, appliedCh)
 	if err != nil {

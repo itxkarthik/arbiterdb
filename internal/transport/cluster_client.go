@@ -64,7 +64,7 @@ func (c *ClusterClient) Put(ctx context.Context, key, value string) (bool, error
 		return false, err
 	}
 	var success bool
-	err = c.executeWrite(ctx, func(ctx context.Context, client api.KVServiceClient, options ...grpc.CallOption) error {
+	err = c.executeKV(ctx, func(ctx context.Context, client api.KVServiceClient, options ...grpc.CallOption) error {
 		response, err := client.Put(ctx, &api.PutRequest{Key: key, Value: value, RequestId: requestID}, options...)
 		if err == nil {
 			success = response.GetSuccess()
@@ -85,7 +85,7 @@ func newRequestID() (string, error) {
 func (c *ClusterClient) Get(ctx context.Context, key string) (string, bool, error) {
 	var value string
 	var exists bool
-	err := c.executeWrite(ctx, func(ctx context.Context, client api.KVServiceClient, options ...grpc.CallOption) error {
+	err := c.executeKV(ctx, func(ctx context.Context, client api.KVServiceClient, options ...grpc.CallOption) error {
 		response, err := client.Get(ctx, &api.GetRequest{Key: key}, options...)
 		if err == nil {
 			value = response.GetValue()
@@ -102,7 +102,7 @@ func (c *ClusterClient) Delete(ctx context.Context, key string) (bool, error) {
 		return false, err
 	}
 	var success bool
-	err = c.executeWrite(ctx, func(ctx context.Context, client api.KVServiceClient, options ...grpc.CallOption) error {
+	err = c.executeKV(ctx, func(ctx context.Context, client api.KVServiceClient, options ...grpc.CallOption) error {
 		response, err := client.Delete(ctx, &api.DeleteRequest{Key: key, RequestId: requestID}, options...)
 		if err == nil {
 			success = response.GetSuccess()
@@ -112,9 +112,9 @@ func (c *ClusterClient) Delete(ctx context.Context, key string) (bool, error) {
 	return success, err
 }
 
-type writeOperation func(context.Context, api.KVServiceClient, ...grpc.CallOption) error
+type kvOperation func(context.Context, api.KVServiceClient, ...grpc.CallOption) error
 
-func (c *ClusterClient) executeWrite(ctx context.Context, operation writeOperation) error {
+func (c *ClusterClient) executeKV(ctx context.Context, operation kvOperation) error {
 	return c.executeTarget(ctx, func(ctx context.Context, address string, options ...grpc.CallOption) error {
 		client, err := c.clientFor(address)
 		if err != nil {

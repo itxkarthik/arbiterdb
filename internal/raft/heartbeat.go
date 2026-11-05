@@ -6,7 +6,7 @@ import (
 )
 
 const (
-	heartbeatInterval = 50 * time.Millisecond
+	heartbeatInterval   = 50 * time.Millisecond
 	heartbeatRPCTimeout = 40 * time.Millisecond
 )
 

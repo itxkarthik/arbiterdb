@@ -13,7 +13,7 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 )
 
-type GRPCVoteTransport struct {
+type GRPCRaftTransport struct {
 	mu sync.Mutex
 
 	conns   map[string]*grpc.ClientConn
@@ -23,21 +23,21 @@ type GRPCVoteTransport struct {
 	closed      bool
 }
 
-func NewGRPCVoteTransport(options ...grpc.DialOption) *GRPCVoteTransport {
+func NewGRPCRaftTransport(options ...grpc.DialOption) *GRPCRaftTransport {
 	if len(options) == 0 {
 		options = []grpc.DialOption{
 			grpc.WithTransportCredentials(insecure.NewCredentials()),
 		}
 	}
 
-	return &GRPCVoteTransport{
+	return &GRPCRaftTransport{
 		conns:       make(map[string]*grpc.ClientConn),
 		clients:     make(map[string]api.RaftServiceClient),
 		dialOptions: append([]grpc.DialOption(nil), options...),
 	}
 }
 
-func (t *GRPCVoteTransport) RequestVote(ctx context.Context, peer string, req raft.RequestVoteRequest) (raft.RequestVoteResponse, error) {
+func (t *GRPCRaftTransport) RequestVote(ctx context.Context, peer string, req raft.RequestVoteRequest) (raft.RequestVoteResponse, error) {
 	client, err := t.clientFor(peer)
 	if err != nil {
 		return raft.RequestVoteResponse{}, err
@@ -60,7 +60,7 @@ func (t *GRPCVoteTransport) RequestVote(ctx context.Context, peer string, req ra
 	}, nil
 }
 
-func (t *GRPCVoteTransport) clientFor(peer string) (api.RaftServiceClient, error) {
+func (t *GRPCRaftTransport) clientFor(peer string) (api.RaftServiceClient, error) {
 	if strings.TrimSpace(peer) == "" {
 		return nil, fmt.Errorf("peer address cannot be empty")
 	}
@@ -69,7 +69,7 @@ func (t *GRPCVoteTransport) clientFor(peer string) (api.RaftServiceClient, error
 	defer t.mu.Unlock()
 
 	if t.closed {
-		return nil, fmt.Errorf("gRPC vote transport is closed")
+		return nil, fmt.Errorf("gRPC Raft transport is closed")
 	}
 
 	if client, exists := t.clients[peer]; exists {
@@ -87,7 +87,7 @@ func (t *GRPCVoteTransport) clientFor(peer string) (api.RaftServiceClient, error
 	return client, nil
 }
 
-func (t *GRPCVoteTransport) Close() error {
+func (t *GRPCRaftTransport) Close() error {
 	t.mu.Lock()
 
 	if t.closed {
@@ -116,7 +116,7 @@ func (t *GRPCVoteTransport) Close() error {
 	return errors.Join(closeErrors...)
 }
 
-func (t *GRPCVoteTransport) InstallSnapshot(ctx context.Context, peer string, req raft.InstallSnapshotRequest) (raft.InstallSnapshotResponse, error) {
+func (t *GRPCRaftTransport) InstallSnapshot(ctx context.Context, peer string, req raft.InstallSnapshotRequest) (raft.InstallSnapshotResponse, error) {
 	client, err := t.clientFor(peer)
 	if err != nil {
 		return raft.InstallSnapshotResponse{}, err
@@ -136,7 +136,7 @@ func (t *GRPCVoteTransport) InstallSnapshot(ctx context.Context, peer string, re
 	return raft.InstallSnapshotResponse{Term: resp.GetTerm()}, nil
 }
 
-func (t *GRPCVoteTransport) AppendEntries(ctx context.Context, peer string, req raft.AppendEntriesRequest) (raft.AppendEntriesResponse, error) {
+func (t *GRPCRaftTransport) AppendEntries(ctx context.Context, peer string, req raft.AppendEntriesRequest) (raft.AppendEntriesResponse, error) {
 	client, err := t.clientFor(peer)
 	if err != nil {
 		return raft.AppendEntriesResponse{}, err
@@ -169,7 +169,7 @@ func (t *GRPCVoteTransport) AppendEntries(ctx context.Context, peer string, req 
 	}, nil
 }
 
-var _ raft.VoteTransport = (*GRPCVoteTransport)(nil)
-var _ raft.AppendEntriesTransport = (*GRPCVoteTransport)(nil)
-var _ raft.InstallSnapshotTransport = (*GRPCVoteTransport)(nil)
-var _ raft.RaftTransport = (*GRPCVoteTransport)(nil)
+var _ raft.VoteTransport = (*GRPCRaftTransport)(nil)
+var _ raft.AppendEntriesTransport = (*GRPCRaftTransport)(nil)
+var _ raft.InstallSnapshotTransport = (*GRPCRaftTransport)(nil)
+var _ raft.RaftTransport = (*GRPCRaftTransport)(nil)

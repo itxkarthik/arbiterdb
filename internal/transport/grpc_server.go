@@ -1,3 +1,5 @@
+// Package transport contains the gRPC servers and clients for the client KV,
+// Raft peer, and admin APIs, plus the Prometheus metrics handler.
 package transport
 
 import (

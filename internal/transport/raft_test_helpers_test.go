@@ -12,12 +12,6 @@ func newTestRaftNode(t *testing.T, id string, peers []string) *raft.Node {
 	return node
 }
 
-func newTestRaftNodeWithTransport(t *testing.T, id string, peers []string, transport raft.RaftTransport) *raft.Node {
-	t.Helper()
-	node, _, _ := newTestRaftNodeChannels(t, id, peers, transport)
-	return node
-}
-
 func newTestRaftNodeChannels(t *testing.T, id string, peers []string, transport raft.RaftTransport) (*raft.Node, chan raft.ApplyMsg, chan raft.AppliedMsg) {
 	t.Helper()
 	storage, err := raft.NewFileStorage(t.TempDir())
