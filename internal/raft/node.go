@@ -81,6 +81,7 @@ type Node struct {
 
 	nextIndex             map[string]uint64
 	matchIndex            map[string]uint64
+	replicationAckTerm    map[string]uint64
 	replicationLocks      map[string]*sync.Mutex
 	replicationFailureLog map[string]time.Time
 
@@ -159,6 +160,7 @@ func newNodeWithMembership(id string, selfRole MemberRole, peers []string, peerA
 		electionTimeoutFn:     timeoutFn,
 		nextIndex:             make(map[string]uint64),
 		matchIndex:            make(map[string]uint64),
+		replicationAckTerm:    make(map[string]uint64),
 		replicationLocks:      make(map[string]*sync.Mutex),
 		replicationFailureLog: make(map[string]time.Time),
 		progressCh:            make(chan struct{}),

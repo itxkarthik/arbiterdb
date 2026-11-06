@@ -1,0 +1,49 @@
+package main
+
+import (
+	"testing"
+	"time"
+)
+
+func TestParseWaitLearner(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		args  []string
+		want  time.Duration
+		valid bool
+	}{
+		{"default", []string{"node4"}, 30 * time.Second, true},
+		{"overall deadline above server cap is not clamped", []string{"node4", "--timeout", "45s"}, 45 * time.Second, true},
+		{"equals", []string{"node4", "--timeout=250ms"}, 250 * time.Millisecond, true},
+		{"missing ID", nil, 0, false},
+		{"blank ID", []string{" "}, 0, false},
+		{"flag before ID", []string{"--timeout", "1s", "node4"}, 0, false},
+		{"missing timeout", []string{"node4", "--timeout"}, 0, false},
+		{"invalid duration", []string{"node4", "--timeout", "soon"}, 0, false},
+		{"zero", []string{"node4", "--timeout", "0s"}, 0, false},
+		{"negative", []string{"node4", "--timeout=-1s"}, 0, false},
+		{"extra argument", []string{"node4", "extra"}, 0, false},
+		{"unknown flag", []string{"node4", "--other"}, 0, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			id, timeout, err := parseWaitLearner(test.args)
+			if (err == nil) != test.valid {
+				t.Fatalf("parseWaitLearner() error = %v, valid = %t", err, test.valid)
+			}
+			if test.valid && (id != "node4" || timeout != test.want) {
+				t.Fatalf("got (%q, %s), want (node4, %s)", id, timeout, test.want)
+			}
+		})
+	}
+}
+
+func TestValidateWaitLearnerCommand(t *testing.T) {
+	for _, command := range []string{"wait-learner", "WAIT-LEARNER", "Wait-Learner"} {
+		if err := validateCommand([]string{command, "node4", "--timeout", "30s"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := validateCommand([]string{command, "node4", "--timeout", "0s"}); err == nil {
+			t.Fatal("accepted nonpositive timeout")
+		}
+	}
+}

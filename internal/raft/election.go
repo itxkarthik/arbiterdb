@@ -49,6 +49,7 @@ func (n *Node) startElectionLocked() (uint64, error) {
 
 	n.nextIndex = make(map[string]uint64)
 	n.matchIndex = make(map[string]uint64)
+	n.replicationAckTerm = make(map[string]uint64)
 	n.replicationLocks = make(map[string]*sync.Mutex)
 
 	n.metrics.electionsStarted.Add(1)
@@ -85,6 +86,7 @@ func (n *Node) becomeLeaderLocked() error {
 
 	n.nextIndex = make(map[string]uint64, len(n.peers))
 	n.matchIndex = make(map[string]uint64, len(n.peers))
+	n.replicationAckTerm = make(map[string]uint64, len(n.peers))
 	n.replicationLocks = make(map[string]*sync.Mutex, len(n.peers))
 
 	for _, peer := range n.peers {
@@ -129,6 +131,7 @@ func (n *Node) becomeFollowerLocked(term uint64) error {
 
 	n.nextIndex = make(map[string]uint64)
 	n.matchIndex = make(map[string]uint64)
+	n.replicationAckTerm = make(map[string]uint64)
 	n.replicationLocks = make(map[string]*sync.Mutex)
 
 	if previousState != StateFollower || previousTerm != term {

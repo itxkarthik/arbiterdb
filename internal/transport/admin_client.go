@@ -2,10 +2,12 @@ package transport
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/itxkarthik/arbiterdb/api"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
 
@@ -39,7 +41,50 @@ func (c *ClusterClient) ListMembers(ctx context.Context) (*api.ListMembersRespon
 	return admin.ListMembers(ctx, &api.ListMembersRequest{})
 }
 
-// Admin RPCs reuse the same target executor and connection cache as KV RPCs.
+// WaitLearner follows only initial not-leader responses. In particular, an
+// Unavailable response may interrupt an already-running wait and must not cause
+// a transparent retry with a different term or commit-index target.
+func (c *ClusterClient) WaitLearner(ctx context.Context, id string) (*api.WaitLearnerResponse, error) {
+	target := c.initialTarget()
+	attempted := make(map[string]bool)
+	maxAttempts := len(c.addresses) + 2
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if target == "" {
+			target = c.nextUntried(attempted)
+			if target == "" {
+				return nil, ErrLeaderUnavailable
+			}
+		}
+		attempted[target] = true
+		admin, err := c.adminForAddress(target)
+		if err != nil {
+			return nil, err
+		}
+		var headers metadata.MD
+		response, err := admin.WaitLearner(ctx, &api.WaitLearnerRequest{Id: id}, grpc.Header(&headers))
+		if err == nil {
+			c.setLeader(target)
+			return response, nil
+		}
+		leader, hinted := leaderHint(err, headers)
+		if !hinted {
+			return nil, err
+		}
+		target = leader
+		if leader != "" {
+			c.setLeader(leader)
+		}
+		if err := waitRetry(ctx, retryDelay(attempt)); err != nil {
+			return nil, err
+		}
+	}
+	return nil, fmt.Errorf("%w after %d attempts", ErrLeaderUnavailable, maxAttempts)
+}
+
+// Admin RPCs reuse the same connection cache as KV RPCs.
 func (c *ClusterClient) adminForAddress(address string) (api.AdminServiceClient, error) {
 	if _, err := c.clientFor(address); err != nil {
 		return nil, err

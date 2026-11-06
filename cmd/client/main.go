@@ -38,7 +38,15 @@ func run() error {
 		return err
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	timeout := 3 * time.Second
+	var learnerID string
+	if strings.EqualFold(args[0], "WAIT-LEARNER") {
+		learnerID, timeout, err = parseWaitLearner(args[1:])
+		if err != nil {
+			return err
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
 	switch strings.ToUpper(args[0]) {
@@ -101,10 +109,26 @@ func run() error {
 		if err != nil {
 			return formatRPCError(err)
 		}
-		fmt.Printf("self_id=%s self_role=%s\n", response.GetSelfId(), response.GetSelfRole())
+		fmt.Printf("self_id=%s self_role=%s is_leader=%t term=%d commit_index=%d progress_scope=leader-local-only\n", response.GetSelfId(), response.GetSelfRole(), response.GetIsLeader(), response.GetTerm(), response.GetCommitIndex())
 		for _, member := range response.GetMembers() {
-			fmt.Printf("id=%s address=%s role=%s\n", member.GetId(), member.GetAddress(), member.GetRole())
+			fmt.Printf("id=%s address=%s role=%s", member.GetId(), member.GetAddress(), member.GetRole())
+			if !member.GetProgressKnown() {
+				fmt.Println(" progress=unknown match_index=unknown replication_lag=unknown ready=unknown")
+				continue
+			}
+			fmt.Printf(" progress=known match_index=%d replication_lag=%d ready=%t\n", member.GetMatchIndex(), member.GetReplicationLag(), member.GetReady())
 		}
+	case "WAIT-LEARNER":
+		client, err := transport.NewClusterClient(nodes)
+		if err != nil {
+			return err
+		}
+		defer client.Close()
+		response, err := client.WaitLearner(ctx, learnerID)
+		if err != nil {
+			return formatRPCError(err)
+		}
+		fmt.Printf("id=%s term=%d target_index=%d match_index=%d\n", response.GetId(), response.GetTerm(), response.GetTargetIndex(), response.GetMatchIndex())
 	case "ADD-LEARNER":
 		client, err := transport.NewClusterClient(nodes)
 		if err != nil {
@@ -174,7 +198,7 @@ func printStatus(ctx context.Context, nodes []string) error {
 
 func validateCommand(args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: client [--nodes address[,address...]] PUT key value | GET key | DELETE key | STATUS | MEMBERS | ADD-LEARNER nodeID address")
+		return fmt.Errorf("usage: client [--nodes address[,address...]] PUT key value | GET key | DELETE key | STATUS | MEMBERS | ADD-LEARNER nodeID address | WAIT-LEARNER nodeID [--timeout 30s]")
 	}
 
 	switch strings.ToUpper(args[0]) {
@@ -194,6 +218,9 @@ func validateCommand(args []string) error {
 		if len(args) != 1 {
 			return fmt.Errorf("usage: client %s", strings.ToUpper(args[0]))
 		}
+	case "WAIT-LEARNER":
+		_, _, err := parseWaitLearner(args[1:])
+		return err
 	case "ADD-LEARNER":
 		if len(args) != 3 {
 			return fmt.Errorf("usage: client ADD-LEARNER nodeID address")
@@ -202,6 +229,26 @@ func validateCommand(args []string) error {
 		return fmt.Errorf("unknown command: %s", args[0])
 	}
 	return nil
+}
+
+// The node ID precedes command-specific flags, unlike the global --nodes flag.
+func parseWaitLearner(args []string) (string, time.Duration, error) {
+	const usage = "usage: client WAIT-LEARNER nodeID [--timeout 30s]"
+	if len(args) == 0 || strings.TrimSpace(args[0]) == "" || strings.HasPrefix(args[0], "-") {
+		return "", 0, fmt.Errorf("%s", usage)
+	}
+	flags := flag.NewFlagSet("wait-learner", flag.ContinueOnError)
+	timeout := flags.Duration("timeout", 30*time.Second, "overall command deadline, including routing; values above 30s do not extend the server's 30s wait cap")
+	if err := flags.Parse(args[1:]); err != nil {
+		return "", 0, err
+	}
+	if flags.NArg() != 0 {
+		return "", 0, fmt.Errorf("%s", usage)
+	}
+	if *timeout <= 0 {
+		return "", 0, fmt.Errorf("timeout must be positive")
+	}
+	return args[0], *timeout, nil
 }
 
 func formatRPCError(err error) error {

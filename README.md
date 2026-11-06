@@ -319,12 +319,17 @@ Register it with the existing cluster:
 ```bash
 ./bin/arbiterdb --nodes localhost:8080,localhost:8081,localhost:8082 add-learner node4 localhost:8083
 ./bin/arbiterdb --nodes localhost:8080,localhost:8081,localhost:8082 members
+./bin/arbiterdb --nodes localhost:8080,localhost:8081,localhost:8082 wait-learner node4 --timeout 30s
 ./bin/arbiterdb --nodes localhost:8083 status
 ```
 
-Registration is a replicated command committed by the existing voter quorum, not a local peer-list mutation. Repeating the same ID/address is idempotent; conflicting IDs/addresses are rejected. Registration survives leader failover and is retained in snapshots. Success means registration has committed and applied, **not** that the learner has already caught up; observe its applied index separately.
+Registration is a replicated command committed by the existing voter quorum, not a local peer-list mutation. Repeating the same ID/address is idempotent; conflicting IDs/addresses are rejected. Registration survives leader failover and is retained in snapshots. Success means registration has committed and applied, **not** that the learner has already caught up.
 
-`members` reports the first bootstrap node's local view, which can briefly lag the leader. Learners cannot vote, lead, or contribute to quorum. No automatic promotion, voter addition, or member removal is supported yet. The original cluster scripts only manage node1–node3; stop node4 separately and retain its data directory for recovery.
+`members` reports the first bootstrap node's atomic local view, which can lag the leader, without changing the client's cached leader. It includes `is_leader`, term, commit index, and each member's match index, replication lag, and readiness. Progress is explicitly **unknown** on followers and on leaders before a current-term acknowledgement; known progress is leader-local only. `ready` applies only to learners and requires a replication acknowledgement in the current term and a match index at least the current commit index. This is not a quorum-confirmed or linearizable observation.
+
+`wait-learner node4 --timeout 30s` routes initial follower redirects to the leader, captures a **fixed** commit-index target, and waits for a current-term acknowledgement at or beyond that target. It prints the learner ID, term, target index, and acknowledged match index. The positive `--timeout` sets the overall CLI deadline, including connection setup and initial redirects (default 30s, not the usual 3s). Once the leader starts the wait, it is bounded by the earlier of the remaining caller deadline and the server's independent 30s cap. Values above 30s are accepted but **do not extend the server wait cap** or restart an expired wait; values below 30s shorten the overall command deadline. Cancellation and expiry return `Canceled` and `DeadlineExceeded`. A leadership change during the wait returns `Aborted`; neither that response nor `Unavailable` is transparently retried, so a new invocation is an explicit new observation that may choose a different target. Missing members return `NotFound`, non-learners `FailedPrecondition`, and malformed IDs `InvalidArgument`.
+
+A successful wait is **not voter promotion**, proof of state-machine application, or permanent readiness: later writes may immediately put the learner behind again. Observe its applied index separately if application progress matters. Learners cannot vote, lead, or contribute to quorum. No automatic promotion, voter addition, or member removal is supported yet. The original cluster scripts only manage node1–node3; stop node4 separately and retain its data directory for recovery.
 
 The administrative service currently shares the unauthenticated gRPC listener. Use it only on a trusted local/private network.
 
@@ -346,7 +351,7 @@ Dynamic membership must be implemented as committed Raft configuration changes�
 ## Roadmap
 
 - Fault-injection and multi-process integration testing
-- Learner catch-up verification and joint-consensus promotion/removal
+- Joint-consensus learner promotion and member removal
 - Chunked snapshot transfer with checksums
 - ReadIndex-based linearizable reads
 - TLS and administrative API separation

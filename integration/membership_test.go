@@ -16,7 +16,9 @@ import (
 	"github.com/itxkarthik/arbiterdb/internal/transport"
 	"github.com/itxkarthik/arbiterdb/internal/wal"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
 )
 
 func membersAt(t *testing.T, address string) (*api.ListMembersResponse, error) {
@@ -29,6 +31,19 @@ func membersAt(t *testing.T, address string) (*api.ListMembersResponse, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	return api.NewAdminServiceClient(conn).ListMembers(ctx, &api.ListMembersRequest{})
+}
+
+func waitForLearner(t *testing.T, client *transport.ClusterClient, id string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+	result, err := client.WaitLearner(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.GetId() != id || result.GetTerm() == 0 || result.GetTargetIndex() == 0 || result.GetMatchIndex() < result.GetTargetIndex() {
+		t.Fatalf("invalid learner catch-up response: %+v", result)
+	}
 }
 
 func TestRealClusterDynamicallyAddsLearnerAndRetainsItAfterFailover(t *testing.T) {
@@ -101,8 +116,27 @@ func TestRealClusterDynamicallyAddsLearnerAndRetainsItAfterFailover(t *testing.T
 		saved, err := store.Load()
 		return err == nil && saved.Metadata.LastIncludedIndex >= 4 && len(saved.LearnerRecords) > 0
 	})
+	waitCtx, stopWait := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	_, waitErr := client.WaitLearner(waitCtx, "node4")
+	stopWait()
+	if status.Code(waitErr) != codes.DeadlineExceeded && waitErr != context.DeadlineExceeded {
+		t.Fatalf("offline learner wait = %v, want deadline exceeded", waitErr)
+	}
 	cluster.start("node4")
+	waitForLearner(t, client, "node4")
 	cluster.waitApplied("node4", 4)
+	eventually(t, 4*time.Second, func() bool {
+		members, err := membersAt(t, cluster.addresses[leader])
+		if err != nil || !members.GetIsLeader() {
+			return false
+		}
+		for _, member := range members.GetMembers() {
+			if member.GetId() == "node4" {
+				return member.GetProgressKnown() && member.GetReady() && member.GetReplicationLag() == 0 && member.GetMatchIndex() >= members.GetCommitIndex()
+			}
+		}
+		return false
+	})
 	installed, err := snapshot.NewFileStore(filepath.Join(cfg.DataDir, "snapshot"))
 	if err != nil {
 		t.Fatal(err)
@@ -115,9 +149,19 @@ func TestRealClusterDynamicallyAddsLearnerAndRetainsItAfterFailover(t *testing.T
 	cluster.kill(leader)
 	_ = cluster.waitForLeader(leader)
 	cluster.put("after-join-failover", "preserved")
+	// A wait interrupted by transport failure is not silently retried. Refresh
+	// this client's old leader cache before beginning a new fixed-target wait.
+	refreshCtx, stopRefresh := context.WithTimeout(context.Background(), 3*time.Second)
+	_, _, refreshErr := client.Get(refreshCtx, "after-join-failover")
+	stopRefresh()
+	if refreshErr != nil {
+		t.Fatal(refreshErr)
+	}
+	waitForLearner(t, client, "node4")
 	cluster.waitApplied("node4", 5)
 	cluster.stop("node4")
 	cluster.start("node4")
+	waitForLearner(t, client, "node4")
 	cluster.waitApplied("node4", 5)
 	members, err := membersAt(t, address)
 	if err != nil {

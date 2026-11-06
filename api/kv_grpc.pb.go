@@ -237,6 +237,7 @@ var KVService_ServiceDesc = grpc.ServiceDesc{
 const (
 	AdminService_ListMembers_FullMethodName = "/api.AdminService/ListMembers"
 	AdminService_AddLearner_FullMethodName  = "/api.AdminService/AddLearner"
+	AdminService_WaitLearner_FullMethodName = "/api.AdminService/WaitLearner"
 )
 
 // AdminServiceClient is the client API for AdminService service.
@@ -245,6 +246,8 @@ const (
 type AdminServiceClient interface {
 	ListMembers(ctx context.Context, in *ListMembersRequest, opts ...grpc.CallOption) (*ListMembersResponse, error)
 	AddLearner(ctx context.Context, in *AddLearnerRequest, opts ...grpc.CallOption) (*AddLearnerResponse, error)
+	// Waits for current-term replication to a fixed commit-index target.
+	WaitLearner(ctx context.Context, in *WaitLearnerRequest, opts ...grpc.CallOption) (*WaitLearnerResponse, error)
 }
 
 type adminServiceClient struct {
@@ -275,12 +278,24 @@ func (c *adminServiceClient) AddLearner(ctx context.Context, in *AddLearnerReque
 	return out, nil
 }
 
+func (c *adminServiceClient) WaitLearner(ctx context.Context, in *WaitLearnerRequest, opts ...grpc.CallOption) (*WaitLearnerResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(WaitLearnerResponse)
+	err := c.cc.Invoke(ctx, AdminService_WaitLearner_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // AdminServiceServer is the server API for AdminService service.
 // All implementations must embed UnimplementedAdminServiceServer
 // for forward compatibility.
 type AdminServiceServer interface {
 	ListMembers(context.Context, *ListMembersRequest) (*ListMembersResponse, error)
 	AddLearner(context.Context, *AddLearnerRequest) (*AddLearnerResponse, error)
+	// Waits for current-term replication to a fixed commit-index target.
+	WaitLearner(context.Context, *WaitLearnerRequest) (*WaitLearnerResponse, error)
 	mustEmbedUnimplementedAdminServiceServer()
 }
 
@@ -296,6 +311,9 @@ func (UnimplementedAdminServiceServer) ListMembers(context.Context, *ListMembers
 }
 func (UnimplementedAdminServiceServer) AddLearner(context.Context, *AddLearnerRequest) (*AddLearnerResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method AddLearner not implemented")
+}
+func (UnimplementedAdminServiceServer) WaitLearner(context.Context, *WaitLearnerRequest) (*WaitLearnerResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method WaitLearner not implemented")
 }
 func (UnimplementedAdminServiceServer) mustEmbedUnimplementedAdminServiceServer() {}
 func (UnimplementedAdminServiceServer) testEmbeddedByValue()                      {}
@@ -354,6 +372,24 @@ func _AdminService_AddLearner_Handler(srv interface{}, ctx context.Context, dec 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AdminService_WaitLearner_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(WaitLearnerRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).WaitLearner(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_WaitLearner_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).WaitLearner(ctx, req.(*WaitLearnerRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // AdminService_ServiceDesc is the grpc.ServiceDesc for AdminService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -368,6 +404,10 @@ var AdminService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "AddLearner",
 			Handler:    _AdminService_AddLearner_Handler,
+		},
+		{
+			MethodName: "WaitLearner",
+			Handler:    _AdminService_WaitLearner_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

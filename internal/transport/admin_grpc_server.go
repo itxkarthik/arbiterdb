@@ -30,20 +30,53 @@ func (s *AdminGRPCServer) ListMembers(_ context.Context, req *api.ListMembersReq
 		return nil, status.Error(codes.FailedPrecondition, "Raft node is not configured")
 	}
 
-	membership := s.node.Membership()
-	members := make([]*api.Member, 0, len(membership.Peers))
-	for _, peer := range membership.Peers {
+	membership := s.node.MembershipProgress()
+	members := make([]*api.Member, 0, len(membership.Members))
+	for _, peer := range membership.Members {
 		members = append(members, &api.Member{
-			Id:      peer.ID,
-			Address: peer.Address,
-			Role:    string(peer.Role),
+			Id:             peer.ID,
+			Address:        peer.Address,
+			Role:           string(peer.Role),
+			MatchIndex:     peer.MatchIndex,
+			ReplicationLag: peer.ReplicationLag,
+			ProgressKnown:  peer.ProgressKnown,
+			Ready:          peer.Ready,
 		})
 	}
 	return &api.ListMembersResponse{
-		SelfId:   s.node.ID(),
-		SelfRole: string(membership.SelfRole),
-		Members:  members,
+		SelfId:      membership.SelfID,
+		SelfRole:    string(membership.SelfRole),
+		Members:     members,
+		IsLeader:    membership.IsLeader,
+		Term:        membership.Term,
+		CommitIndex: membership.CommitIndex,
 	}, nil
+}
+
+// WaitLearner never redirects after a wait has started: a leadership change
+// aborts that fixed-target observation rather than silently beginning a new one.
+func (s *AdminGRPCServer) WaitLearner(ctx context.Context, req *api.WaitLearnerRequest) (*api.WaitLearnerResponse, error) {
+	if req == nil || strings.TrimSpace(req.GetId()) == "" {
+		return nil, status.Error(codes.InvalidArgument, "member ID cannot be empty")
+	}
+	if s.node == nil {
+		return nil, status.Error(codes.FailedPrecondition, "Raft node is not configured")
+	}
+	result, err := s.node.WaitLearner(ctx, req.GetId())
+	switch {
+	case err == nil:
+		return &api.WaitLearnerResponse{Id: result.ID, Term: result.Term, TargetIndex: result.TargetIndex, MatchIndex: result.MatchIndex}, nil
+	case errors.Is(err, raft.ErrLeadershipLost):
+		return nil, status.Error(codes.Aborted, err.Error())
+	case errors.Is(err, raft.ErrMemberNotFound):
+		return nil, status.Error(codes.NotFound, err.Error())
+	case errors.Is(err, raft.ErrNotLearner):
+		return nil, status.Error(codes.FailedPrecondition, err.Error())
+	case errors.Is(err, raft.ErrInvalidMember):
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	default:
+		return nil, raftProposalStatus(ctx, err)
+	}
 }
 
 func (s *AdminGRPCServer) AddLearner(ctx context.Context, req *api.AddLearnerRequest) (*api.AddLearnerResponse, error) {

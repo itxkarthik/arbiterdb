@@ -15,6 +15,8 @@ service KVService {
 service AdminService {
     rpc ListMembers(ListMembersRequest) returns (ListMembersResponse);
     rpc AddLearner(AddLearnerRequest) returns (AddLearnerResponse);
+    // Waits for current-term replication to a fixed commit-index target.
+    rpc WaitLearner(WaitLearnerRequest) returns (WaitLearnerResponse);
 }
 
 service RaftService {
@@ -77,12 +79,20 @@ message Member {
     string id = 1;
     string address = 2;
     string role = 3;
+    uint64 match_index = 4;
+    uint64 replication_lag = 5;
+    // Progress is known only in the reporting leader's local view.
+    bool progress_known = 6;
+    bool ready = 7;
 }
 
 message ListMembersResponse {
     string self_id = 1;
     string self_role = 2;
     repeated Member members = 3;
+    bool is_leader = 4;
+    uint64 term = 5;
+    uint64 commit_index = 6;
 }
 
 message AddLearnerRequest {
@@ -92,6 +102,18 @@ message AddLearnerRequest {
 
 message AddLearnerResponse {
     bool success = 1;
+}
+
+message WaitLearnerRequest {
+    string id = 1;
+}
+
+// Replication acknowledgement, not proof of state-machine application or promotion.
+message WaitLearnerResponse {
+    string id = 1;
+    uint64 term = 2;
+    uint64 target_index = 3;
+    uint64 match_index = 4;
 }
 
 message RequestVoteRequest {

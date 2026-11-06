@@ -135,11 +135,17 @@ func (n *Node) processInstallSnapshotResponse(peer string, requestTerm, snapshot
 	if n.state != StateLeader || n.currentTerm != requestTerm {
 		return true
 	}
+	ackTerm, acknowledged := n.replicationAckTerm[peer]
+	progressChanged := !acknowledged || ackTerm != requestTerm || n.matchIndex[peer] < snapshotIndex
 	if n.matchIndex[peer] < snapshotIndex {
 		n.matchIndex[peer] = snapshotIndex
 	}
 	if n.nextIndex[peer] < snapshotIndex+1 {
 		n.nextIndex[peer] = snapshotIndex + 1
+	}
+	n.replicationAckTerm[peer] = requestTerm
+	if progressChanged {
+		n.notifyProgressLocked()
 	}
 	return false
 }
@@ -208,11 +214,17 @@ func (n *Node) processAppendEntriesResponse(peer string, requestTerm uint64, req
 
 	if resp.Success {
 		matchedIndex := req.PrevLogIndex + uint64(len(req.Entries))
+		ackTerm, acknowledged := n.replicationAckTerm[peer]
+		progressChanged := !acknowledged || ackTerm != requestTerm || n.matchIndex[peer] < matchedIndex
 		if matchedIndex > n.matchIndex[peer] {
 			n.matchIndex[peer] = matchedIndex
 		}
 		n.nextIndex[peer] = n.matchIndex[peer] + 1
+		n.replicationAckTerm[peer] = requestTerm
 		n.advanceCommitIndexLocked()
+		if progressChanged {
+			n.notifyProgressLocked()
+		}
 
 		return true
 	}
