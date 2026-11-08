@@ -149,16 +149,7 @@ func newNodeWithMembership(id string, selfRole MemberRole, peers []string, peerA
 			roles[peerID] = normalizeMemberRole(peerRoles[peerID])
 		}
 	}
-	voters := make([]string, 0, len(peers)+1)
-	if normalizeMemberRole(selfRole) == MemberVoter {
-		voters = append(voters, id)
-	}
-	for _, peerID := range peers {
-		if roles[peerID] == MemberVoter {
-			voters = append(voters, peerID)
-		}
-	}
-	configuration := VoterConfiguration{OldVoters: voters}
+	configuration := bootstrapVoterConfiguration(id, selfRole, addresses, roles)
 	return &Node{
 		id:                    id,
 		voterConfiguration:    configuration,
