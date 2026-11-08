@@ -36,9 +36,10 @@ func normalizeMemberRole(role MemberRole) MemberRole {
 func (p Peer) IsVoter() bool { return normalizeMemberRole(p.Role) == MemberVoter }
 
 type Membership struct {
-	SelfRole       MemberRole      `json:"self_role"`
-	Peers          []Peer          `json:"peers"`
-	LearnerRecords []LearnerRecord `json:"learner_records,omitempty"`
+	SelfRole       MemberRole         `json:"self_role"`
+	Peers          []Peer             `json:"peers"`
+	LearnerRecords []LearnerRecord    `json:"learner_records,omitempty"`
+	Configuration  VoterConfiguration `json:"voter_configuration,omitempty"`
 }
 
 type Status struct {
@@ -55,13 +56,14 @@ type Node struct {
 	mu             sync.RWMutex
 	membershipGate chan struct{}
 
-	id             string
-	selfRole       MemberRole
-	peers          []string // Stable peer IDs; never use these as network addresses.
-	peerAddresses  map[string]string
-	peerRoles      map[string]MemberRole
-	learnerRecords []LearnerRecord
-	leaderID       string
+	id                 string
+	selfRole           MemberRole
+	peers              []string // Stable peer IDs; never use these as network addresses.
+	peerAddresses      map[string]string
+	peerRoles          map[string]MemberRole
+	learnerRecords     []LearnerRecord
+	voterConfiguration VoterConfiguration
+	leaderID           string
 
 	state       State
 	currentTerm uint64
@@ -147,8 +149,19 @@ func newNodeWithMembership(id string, selfRole MemberRole, peers []string, peerA
 			roles[peerID] = normalizeMemberRole(peerRoles[peerID])
 		}
 	}
+	voters := make([]string, 0, len(peers)+1)
+	if normalizeMemberRole(selfRole) == MemberVoter {
+		voters = append(voters, id)
+	}
+	for _, peerID := range peers {
+		if roles[peerID] == MemberVoter {
+			voters = append(voters, peerID)
+		}
+	}
+	configuration := VoterConfiguration{OldVoters: voters}
 	return &Node{
 		id:                    id,
+		voterConfiguration:    configuration,
 		membershipGate:        make(chan struct{}, 1),
 		selfRole:              normalizeMemberRole(selfRole),
 		peers:                 append([]string(nil), peers...),
@@ -272,6 +285,15 @@ func (n *Node) loadOrPersistPeerDirectory() error {
 	n.mu.Lock()
 	n.selfRole = normalizeMemberRole(persisted.SelfRole)
 	n.learnerRecords = append([]LearnerRecord(nil), persisted.LearnerRecords...)
+	if len(persisted.Configuration.OldVoters) == 0 {
+		n.voterConfiguration = bootstrapVoterConfiguration(n.id, n.selfRole, addresses, roles)
+	} else {
+		if err := persisted.Configuration.Validate(); err != nil {
+			n.mu.Unlock()
+			return fmt.Errorf("invalid persisted voter configuration: %w", err)
+		}
+		n.voterConfiguration = persisted.Configuration.Clone()
+	}
 	n.peers = peerIDs
 	n.peerAddresses = addresses
 	n.peerRoles = roles
@@ -392,7 +414,7 @@ func (n *Node) membershipLocked() Membership {
 	for _, peerID := range n.peers {
 		peers = append(peers, Peer{ID: peerID, Address: n.peerAddresses[peerID], Role: n.peerRoles[peerID]})
 	}
-	return Membership{SelfRole: n.selfRole, Peers: peers, LearnerRecords: append([]LearnerRecord(nil), n.learnerRecords...)}
+	return Membership{SelfRole: n.selfRole, Peers: peers, LearnerRecords: append([]LearnerRecord(nil), n.learnerRecords...), Configuration: n.voterConfiguration.Clone()}
 }
 
 func (n *Node) IsVoter() bool {
