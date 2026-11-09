@@ -1,6 +1,9 @@
 package raft
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+)
 
 func (n *Node) HandleAppendEntries(req AppendEntriesRequest) AppendEntriesResponse {
 	n.metrics.appendEntriesReceived.Add(1)
@@ -110,6 +113,7 @@ func (n *Node) mergeEntriesLocked(entries []LogEntry) error {
 
 			// A conflict replaces an existing suffix, so this remains an atomic
 			// full-log rewrite rather than an append operation.
+			oldLog := append([]LogEntry(nil), n.log...)
 			merged := make([]LogEntry, 0, int(entryOffset)+len(entries)-i)
 			merged = append(merged, n.log[:entryOffset]...)
 			merged = append(merged, entries[i:]...)
@@ -117,17 +121,30 @@ func (n *Node) mergeEntriesLocked(entries []LogEntry) error {
 				return err
 			}
 			n.log = merged
+			if err := n.recomputeVoterConfigurationLocked(); err != nil {
+				rollbackErr := n.persistLogEntriesLocked(oldLog)
+				n.log = oldLog
+				_ = n.recomputeVoterConfigurationLocked()
+				return errors.Join(err, rollbackErr)
+			}
 			return nil
 		}
 		if entryOffset != uint64(len(n.log)) {
 			return fmt.Errorf("incoming log entry %d leaves a gap after local index %d", incomingEntry.Index, n.lastLogIndexLocked())
 		}
 
+		oldLog := append([]LogEntry(nil), n.log...)
 		appended := entries[i:]
 		if err := n.persistAppendedLogEntriesLocked(appended); err != nil {
 			return err
 		}
 		n.log = append(n.log, appended...)
+		if err := n.recomputeVoterConfigurationLocked(); err != nil {
+			rollbackErr := n.persistLogEntriesLocked(oldLog)
+			n.log = oldLog
+			_ = n.recomputeVoterConfigurationLocked()
+			return errors.Join(err, rollbackErr)
+		}
 		return nil
 	}
 	return nil

@@ -29,7 +29,7 @@ func (n *Node) handleRequestVoteLocked(req RequestVoteRequest) RequestVoteRespon
 	response.Term = n.currentTerm
 
 	// Learners track terms but never grant votes or influence elections.
-	if n.selfRole != MemberVoter {
+	if !configurationContains(n.voterConfiguration, n.id) || !configurationContains(n.voterConfiguration, req.CandidateID) {
 		return response
 	}
 

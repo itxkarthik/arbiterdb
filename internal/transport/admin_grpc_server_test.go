@@ -82,6 +82,19 @@ func TestAdminAddLearnerAndListMembers(t *testing.T) {
 	}
 }
 
+func TestRaftCodecPreservesConfigurationCommands(t *testing.T) {
+	for _, commandType := range []raft.CommandType{raft.CommandBeginJointConfiguration, raft.CommandFinalizeConfiguration} {
+		original := raft.LogEntry{Index: 7, Term: 2, Command: raft.Command{Type: commandType, Value: `{"old_voters":["node1","node2"],"new_voters":["node1","node2","node3"],"joint":true}`}}
+		if commandType == raft.CommandFinalizeConfiguration {
+			original.Command.Value = `{"old_voters":["node1","node2","node3"]}`
+		}
+		decoded, err := protoLogEntryToRaft(raftLogEntryToProto(original))
+		if err != nil || decoded != original {
+			t.Fatalf("configuration codec command=%s decoded=%+v error=%v", commandType, decoded, err)
+		}
+	}
+}
+
 func TestRaftCodecPreservesLearnerCommandAndRequestID(t *testing.T) {
 	original := raft.LogEntry{Index: 7, Term: 2, Command: raft.Command{Type: raft.CommandAddLearner, Key: "node4", Value: "localhost:8004", RequestID: "stable-id"}}
 	decoded, err := protoLogEntryToRaft(raftLogEntryToProto(original))

@@ -7,7 +7,7 @@ func (n *Node) advanceCommitIndexLocked() {
 
 	lastLogIndex := n.lastLogIndexLocked()
 	voters := n.voterPeerIDsLocked()
-	majority := majorityFor(len(voters) + 1)
+	configuration := n.voterConfiguration.Clone()
 
 	for index := lastLogIndex; index > n.commitIndex; index-- {
 		entry, exists := n.entryAtIndexLocked(index)
@@ -20,15 +20,16 @@ func (n *Node) advanceCommitIndexLocked() {
 			continue
 		}
 
-		replicaCount := 1 // Leader itself
+		acknowledged := make(map[string]bool, len(voters)+1)
+		acknowledged[n.id] = true
 		for _, peer := range voters {
 			if n.matchIndex[peer] >= index {
-				replicaCount++
+				acknowledged[peer] = true
 			}
 		}
-		if replicaCount >= majority {
+		if configuration.HasQuorum(acknowledged) {
 			n.commitIndex = index
-			n.logEventLocked("commit_advanced", "commit_index=%d replicas=%d", index, replicaCount)
+			n.logEventLocked("commit_advanced", "commit_index=%d replicas=%d", index, len(acknowledged))
 			n.notifyProgressLocked()
 			break
 		}

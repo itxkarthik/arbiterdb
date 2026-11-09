@@ -70,9 +70,17 @@ func (n *Node) runApplyLoop(ctx context.Context) {
 			n.recordApplyError(fmt.Errorf("invalid apply order: last applied %d, entry index %d", n.lastApplied, entry.Index))
 			return
 		}
-		if entry.Command.Type == CommandAddLearner {
+		switch entry.Command.Type {
+		case CommandAddLearner:
 			record := LearnerRecord{Index: entry.Index, Peer: Peer{ID: entry.Command.Key, Address: entry.Command.Value, Role: MemberLearner}}
 			if err := n.applyLearnerLocked(record); err != nil {
+				n.applyErr = err
+				n.notifyProgressLocked()
+				n.mu.Unlock()
+				return
+			}
+		case CommandBeginJointConfiguration, CommandFinalizeConfiguration:
+			if err := n.applyVoterConfigurationLocked(entry); err != nil {
 				n.applyErr = err
 				n.notifyProgressLocked()
 				n.mu.Unlock()

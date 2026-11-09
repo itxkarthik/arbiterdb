@@ -1,5 +1,7 @@
 package raft
 
+import "errors"
+
 func (n *Node) appendEntry(command Command) (LogEntry, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -10,6 +12,11 @@ func (n *Node) appendEntry(command Command) (LogEntry, error) {
 func (n *Node) appendEntryLocked(command Command) (LogEntry, error) {
 	if err := command.Validate(); err != nil {
 		return LogEntry{}, err
+	}
+	if command.Type == CommandBeginJointConfiguration || command.Type == CommandFinalizeConfiguration {
+		if _, err := n.validateConfigurationTransitionLocked(command, n.voterConfiguration, n.lastLogIndexLocked()+1); err != nil {
+			return LogEntry{}, err
+		}
 	}
 
 	nextIndex := n.lastLogIndexLocked() + 1
@@ -25,6 +32,12 @@ func (n *Node) appendEntryLocked(command Command) (LogEntry, error) {
 	}
 
 	n.log = append(n.log, entry)
+	if err := n.recomputeVoterConfigurationLocked(); err != nil {
+		n.log = n.log[:len(n.log)-1]
+		rollbackErr := n.persistLogEntriesLocked(n.log)
+		recomputeErr := n.recomputeVoterConfigurationLocked()
+		return LogEntry{}, errors.Join(err, rollbackErr, recomputeErr)
+	}
 	return entry, nil
 }
 

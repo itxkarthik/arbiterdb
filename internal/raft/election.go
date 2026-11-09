@@ -16,6 +16,7 @@ var (
 const voteRequestTimeout = 100 * time.Millisecond
 
 type voteResult struct {
+	peerID   string
 	response RequestVoteResponse
 	err      error
 }
@@ -28,8 +29,8 @@ func (n *Node) startElection() (uint64, error) {
 }
 
 func (n *Node) startElectionLocked() (uint64, error) {
-	if n.selfRole != MemberVoter {
-		return n.currentTerm, fmt.Errorf("%w: learner cannot start election", ErrInvalidStateTransition)
+	if !configurationContains(n.voterConfiguration, n.id) {
+		return n.currentTerm, fmt.Errorf("%w: non-voter cannot start election", ErrInvalidStateTransition)
 	}
 	if n.state == StateLeader {
 		return n.currentTerm, fmt.Errorf(
@@ -67,8 +68,8 @@ func (n *Node) becomeLeader() error {
 }
 
 func (n *Node) becomeLeaderLocked() error {
-	if n.selfRole != MemberVoter {
-		return fmt.Errorf("%w: learner cannot become leader", ErrInvalidStateTransition)
+	if !configurationContains(n.voterConfiguration, n.id) {
+		return fmt.Errorf("%w: non-voter cannot become leader", ErrInvalidStateTransition)
 	}
 	if n.state != StateCandidate {
 		return fmt.Errorf(
@@ -159,15 +160,16 @@ func (n *Node) runElection(ctx context.Context) {
 	}
 
 	peers := n.voterPeerIDsLocked()
+	configuration := n.voterConfiguration.Clone()
 	peerAddresses := make(map[string]string, len(peers))
 	for _, peerID := range peers {
 		peerAddresses[peerID] = n.peerAddressLocked(peerID)
 	}
 	transport := n.voteTransport
-	majority := majorityFor(len(peers) + 1)
+	acknowledged := map[string]bool{n.id: true}
 
-	// A single-node cluster already has a majority from its own vote
-	if majority == 1 {
+	// A single-node stable configuration can elect itself immediately.
+	if configuration.HasQuorum(acknowledged) {
 		_ = n.becomeLeaderLocked()
 		n.mu.Unlock()
 		return
@@ -190,14 +192,13 @@ func (n *Node) runElection(ctx context.Context) {
 		go func(peerID string) {
 			voteResp, err := transport.RequestVote(electionCtx, peerAddresses[peerID], request)
 			select {
-			case results <- voteResult{response: voteResp, err: err}:
+			case results <- voteResult{peerID: peerID, response: voteResp, err: err}:
 			case <-electionCtx.Done():
 				return
 			}
 		}(peer)
 	}
 
-	votes := 1
 	wonElection := false
 	remaining := len(peers)
 
@@ -222,8 +223,8 @@ func (n *Node) runElection(ctx context.Context) {
 
 			// Count the vote if the response term matches the current term
 			if !wonElection && n.state == StateCandidate && n.currentTerm == term && result.response.Term == term && result.response.VoteGranted {
-				votes++
-				if votes >= majority {
+				acknowledged[result.peerID] = true
+				if configuration.HasQuorum(acknowledged) {
 					if err := n.becomeLeaderLocked(); err == nil {
 						wonElection = true
 					}

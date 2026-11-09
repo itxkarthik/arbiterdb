@@ -1,6 +1,9 @@
 package raft
 
-import "fmt"
+import (
+	"encoding/json"
+	"fmt"
+)
 
 type State uint8
 
@@ -30,6 +33,8 @@ const (
 	CommandPut
 	CommandDelete
 	CommandAddLearner
+	CommandBeginJointConfiguration
+	CommandFinalizeConfiguration
 )
 
 func (c CommandType) String() string {
@@ -40,6 +45,10 @@ func (c CommandType) String() string {
 		return "DELETE"
 	case CommandAddLearner:
 		return "ADD_LEARNER"
+	case CommandBeginJointConfiguration:
+		return "BEGIN_JOINT_CONFIGURATION"
+	case CommandFinalizeConfiguration:
+		return "FINALIZE_CONFIGURATION"
 	default:
 		return "UNKNOWN"
 	}
@@ -53,6 +62,25 @@ type Command struct {
 }
 
 func (c Command) Validate() error {
+	if c.Type == CommandBeginJointConfiguration || c.Type == CommandFinalizeConfiguration {
+		if c.Key != "" || c.RequestID != "" {
+			return fmt.Errorf("configuration commands cannot contain a key or request ID")
+		}
+		var configuration VoterConfiguration
+		if err := json.Unmarshal([]byte(c.Value), &configuration); err != nil {
+			return fmt.Errorf("decode voter configuration: %w", err)
+		}
+		if err := configuration.Validate(); err != nil {
+			return err
+		}
+		if c.Type == CommandBeginJointConfiguration && !configuration.Joint {
+			return fmt.Errorf("begin joint configuration requires a joint configuration")
+		}
+		if c.Type == CommandFinalizeConfiguration && configuration.Joint {
+			return fmt.Errorf("finalize configuration requires a stable configuration")
+		}
+		return nil
+	}
 	if c.Key == "" {
 		return fmt.Errorf("key is required")
 	}

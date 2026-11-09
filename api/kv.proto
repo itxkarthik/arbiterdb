@@ -31,6 +31,8 @@ enum RaftCommandType {
     RAFT_COMMAND_DELETE = 2;
     // Uses RaftLogEntry.key for the node ID and value for its address.
     RAFT_COMMAND_ADD_LEARNER = 3;
+    RAFT_COMMAND_BEGIN_JOINT_CONFIGURATION = 4;
+    RAFT_COMMAND_FINALIZE_CONFIGURATION = 5;
 }
 
 message GetRequest {

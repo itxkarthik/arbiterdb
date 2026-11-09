@@ -56,14 +56,15 @@ type Node struct {
 	mu             sync.RWMutex
 	membershipGate chan struct{}
 
-	id                 string
-	selfRole           MemberRole
-	peers              []string // Stable peer IDs; never use these as network addresses.
-	peerAddresses      map[string]string
-	peerRoles          map[string]MemberRole
-	learnerRecords     []LearnerRecord
-	voterConfiguration VoterConfiguration
-	leaderID           string
+	id                          string
+	selfRole                    MemberRole
+	peers                       []string // Stable peer IDs; never use these as network addresses.
+	peerAddresses               map[string]string
+	peerRoles                   map[string]MemberRole
+	learnerRecords              []LearnerRecord
+	voterConfiguration          VoterConfiguration
+	committedVoterConfiguration VoterConfiguration
+	leaderID                    string
 
 	state       State
 	currentTerm uint64
@@ -151,26 +152,27 @@ func newNodeWithMembership(id string, selfRole MemberRole, peers []string, peerA
 	}
 	configuration := bootstrapVoterConfiguration(id, selfRole, addresses, roles)
 	return &Node{
-		id:                    id,
-		voterConfiguration:    configuration,
-		membershipGate:        make(chan struct{}, 1),
-		selfRole:              normalizeMemberRole(selfRole),
-		peers:                 append([]string(nil), peers...),
-		peerAddresses:         addresses,
-		peerRoles:             roles,
-		state:                 StateFollower,
-		log:                   make([]LogEntry, 0),
-		electionResetCh:       make(chan struct{}, 1),
-		electionTimeoutFn:     timeoutFn,
-		nextIndex:             make(map[string]uint64),
-		matchIndex:            make(map[string]uint64),
-		replicationAckTerm:    make(map[string]uint64),
-		replicationLocks:      make(map[string]*sync.Mutex),
-		replicationFailureLog: make(map[string]time.Time),
-		progressCh:            make(chan struct{}),
-		leaderAddresses:       make(map[string]string),
-		snapshotTriggerCh:     make(chan uint64, 1),
-		logger:                log.New(io.Discard, "", 0),
+		id:                          id,
+		voterConfiguration:          configuration,
+		committedVoterConfiguration: configuration.Clone(),
+		membershipGate:              make(chan struct{}, 1),
+		selfRole:                    normalizeMemberRole(selfRole),
+		peers:                       append([]string(nil), peers...),
+		peerAddresses:               addresses,
+		peerRoles:                   roles,
+		state:                       StateFollower,
+		log:                         make([]LogEntry, 0),
+		electionResetCh:             make(chan struct{}, 1),
+		electionTimeoutFn:           timeoutFn,
+		nextIndex:                   make(map[string]uint64),
+		matchIndex:                  make(map[string]uint64),
+		replicationAckTerm:          make(map[string]uint64),
+		replicationLocks:            make(map[string]*sync.Mutex),
+		replicationFailureLog:       make(map[string]time.Time),
+		progressCh:                  make(chan struct{}),
+		leaderAddresses:             make(map[string]string),
+		snapshotTriggerCh:           make(chan uint64, 1),
+		logger:                      log.New(io.Discard, "", 0),
 	}
 }
 
@@ -243,11 +245,20 @@ func NewNodeWithRaftTransportMembership(id string, selfRole MemberRole, peers []
 func (n *Node) loadOrPersistPeerDirectory() error {
 	storage, ok := n.storage.(membershipStorage)
 	if !ok {
-		return nil
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		return n.recomputeVoterConfigurationLocked()
 	}
 	persisted, err := storage.LoadMembership()
 	if errors.Is(err, ErrMembershipNotFound) {
-		return storage.SaveMembership(n.Membership())
+		n.mu.Lock()
+		if recomputeErr := n.recomputeVoterConfigurationLocked(); recomputeErr != nil {
+			n.mu.Unlock()
+			return recomputeErr
+		}
+		membership := n.membershipLocked()
+		n.mu.Unlock()
+		return storage.SaveMembership(membership)
 	}
 	if err != nil {
 		return err
@@ -277,17 +288,22 @@ func (n *Node) loadOrPersistPeerDirectory() error {
 	n.selfRole = normalizeMemberRole(persisted.SelfRole)
 	n.learnerRecords = append([]LearnerRecord(nil), persisted.LearnerRecords...)
 	if len(persisted.Configuration.OldVoters) == 0 {
-		n.voterConfiguration = bootstrapVoterConfiguration(n.id, n.selfRole, addresses, roles)
+		n.committedVoterConfiguration = bootstrapVoterConfiguration(n.id, n.selfRole, addresses, roles)
 	} else {
 		if err := persisted.Configuration.Validate(); err != nil {
 			n.mu.Unlock()
 			return fmt.Errorf("invalid persisted voter configuration: %w", err)
 		}
-		n.voterConfiguration = persisted.Configuration.Clone()
+		n.committedVoterConfiguration = persisted.Configuration.Clone()
 	}
+	n.voterConfiguration = n.committedVoterConfiguration.Clone()
 	n.peers = peerIDs
 	n.peerAddresses = addresses
 	n.peerRoles = roles
+	if err := n.recomputeVoterConfigurationLocked(); err != nil {
+		n.mu.Unlock()
+		return fmt.Errorf("recover voter configuration from log: %w", err)
+	}
 	n.mu.Unlock()
 	return nil
 }
@@ -405,19 +421,28 @@ func (n *Node) membershipLocked() Membership {
 	for _, peerID := range n.peers {
 		peers = append(peers, Peer{ID: peerID, Address: n.peerAddresses[peerID], Role: n.peerRoles[peerID]})
 	}
-	return Membership{SelfRole: n.selfRole, Peers: peers, LearnerRecords: append([]LearnerRecord(nil), n.learnerRecords...), Configuration: n.voterConfiguration.Clone()}
+	return Membership{SelfRole: n.selfRole, Peers: peers, LearnerRecords: append([]LearnerRecord(nil), n.learnerRecords...), Configuration: n.committedVoterConfiguration.Clone()}
 }
 
 func (n *Node) IsVoter() bool {
 	n.mu.RLock()
 	defer n.mu.RUnlock()
-	return n.selfRole == MemberVoter
+	return configurationContains(n.voterConfiguration, n.id)
 }
 
 func (n *Node) voterPeerIDsLocked() []string {
-	voters := make([]string, 0, len(n.peers))
+	members := make(map[string]bool, len(n.voterConfiguration.OldVoters)+len(n.voterConfiguration.NewVoters))
+	for _, id := range n.voterConfiguration.OldVoters {
+		members[id] = true
+	}
+	if n.voterConfiguration.Joint {
+		for _, id := range n.voterConfiguration.NewVoters {
+			members[id] = true
+		}
+	}
+	voters := make([]string, 0, len(members))
 	for _, peerID := range n.peers {
-		if n.peerRoles[peerID] == MemberVoter {
+		if peerID != n.id && members[peerID] {
 			voters = append(voters, peerID)
 		}
 	}
