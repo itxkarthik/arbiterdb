@@ -11,6 +11,25 @@ import (
 	"google.golang.org/grpc/status"
 )
 
+// PromoteLearner routes an idempotent promotion through the leader. If a joint
+// transition was committed before a prior response was lost, the leader resumes it.
+func (c *ClusterClient) PromoteLearner(ctx context.Context, id string) error {
+	return c.executeTarget(ctx, func(ctx context.Context, target string, options ...grpc.CallOption) error {
+		admin, err := c.adminForAddress(target)
+		if err != nil {
+			return err
+		}
+		response, err := admin.PromoteLearner(ctx, &api.PromoteLearnerRequest{Id: id}, options...)
+		if err != nil {
+			return err
+		}
+		if !response.GetSuccess() {
+			return status.Error(codes.Internal, "PROMOTE-LEARNER operation failed")
+		}
+		return nil
+	})
+}
+
 func (c *ClusterClient) AddLearner(ctx context.Context, id, address string) error {
 	return c.executeTarget(ctx, func(ctx context.Context, target string, options ...grpc.CallOption) error {
 		admin, err := c.adminForAddress(target)

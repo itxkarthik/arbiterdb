@@ -40,8 +40,8 @@ func run() error {
 
 	timeout := 3 * time.Second
 	var learnerID string
-	if strings.EqualFold(args[0], "WAIT-LEARNER") {
-		learnerID, timeout, err = parseWaitLearner(args[1:])
+	if strings.EqualFold(args[0], "WAIT-LEARNER") || strings.EqualFold(args[0], "PROMOTE-LEARNER") {
+		learnerID, timeout, err = parseLearnerCommand(args[1:], strings.ToUpper(args[0]))
 		if err != nil {
 			return err
 		}
@@ -129,6 +129,16 @@ func run() error {
 			return formatRPCError(err)
 		}
 		fmt.Printf("id=%s term=%d target_index=%d match_index=%d\n", response.GetId(), response.GetTerm(), response.GetTargetIndex(), response.GetMatchIndex())
+	case "PROMOTE-LEARNER":
+		client, err := transport.NewClusterClient(nodes)
+		if err != nil {
+			return err
+		}
+		defer client.Close()
+		if err := client.PromoteLearner(ctx, learnerID); err != nil {
+			return formatRPCError(err)
+		}
+		fmt.Println("PROMOTE-LEARNER operation succeeded")
 	case "ADD-LEARNER":
 		client, err := transport.NewClusterClient(nodes)
 		if err != nil {
@@ -198,7 +208,7 @@ func printStatus(ctx context.Context, nodes []string) error {
 
 func validateCommand(args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: client [--nodes address[,address...]] PUT key value | GET key | DELETE key | STATUS | MEMBERS | ADD-LEARNER nodeID address | WAIT-LEARNER nodeID [--timeout 30s]")
+		return fmt.Errorf("usage: client [--nodes address[,address...]] PUT key value | GET key | DELETE key | STATUS | MEMBERS | ADD-LEARNER nodeID address | WAIT-LEARNER nodeID [--timeout 30s] | PROMOTE-LEARNER nodeID [--timeout 30s]")
 	}
 
 	switch strings.ToUpper(args[0]) {
@@ -218,8 +228,8 @@ func validateCommand(args []string) error {
 		if len(args) != 1 {
 			return fmt.Errorf("usage: client %s", strings.ToUpper(args[0]))
 		}
-	case "WAIT-LEARNER":
-		_, _, err := parseWaitLearner(args[1:])
+	case "WAIT-LEARNER", "PROMOTE-LEARNER":
+		_, _, err := parseLearnerCommand(args[1:], strings.ToUpper(args[0]))
 		return err
 	case "ADD-LEARNER":
 		if len(args) != 3 {
@@ -232,8 +242,8 @@ func validateCommand(args []string) error {
 }
 
 // The node ID precedes command-specific flags, unlike the global --nodes flag.
-func parseWaitLearner(args []string) (string, time.Duration, error) {
-	const usage = "usage: client WAIT-LEARNER nodeID [--timeout 30s]"
+func parseLearnerCommand(args []string, command string) (string, time.Duration, error) {
+	usage := fmt.Sprintf("usage: client %s nodeID [--timeout 30s]", command)
 	if len(args) == 0 || strings.TrimSpace(args[0]) == "" || strings.HasPrefix(args[0], "-") {
 		return "", 0, fmt.Errorf("%s", usage)
 	}

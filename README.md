@@ -320,6 +320,7 @@ Register it with the existing cluster:
 ./bin/arbiterdb --nodes localhost:8080,localhost:8081,localhost:8082 add-learner node4 localhost:8083
 ./bin/arbiterdb --nodes localhost:8080,localhost:8081,localhost:8082 members
 ./bin/arbiterdb --nodes localhost:8080,localhost:8081,localhost:8082 wait-learner node4 --timeout 30s
+./bin/arbiterdb --nodes localhost:8080,localhost:8081,localhost:8082 promote-learner node4 --timeout 30s
 ./bin/arbiterdb --nodes localhost:8083 status
 ```
 
@@ -329,7 +330,7 @@ Registration is a replicated command committed by the existing voter quorum, not
 
 `wait-learner node4 --timeout 30s` routes initial follower redirects to the leader, captures a **fixed** commit-index target, and waits for a current-term acknowledgement at or beyond that target. It prints the learner ID, term, target index, and acknowledged match index. The positive `--timeout` sets the overall CLI deadline, including connection setup and initial redirects (default 30s, not the usual 3s). Once the leader starts the wait, it is bounded by the earlier of the remaining caller deadline and the server's independent 30s cap. Values above 30s are accepted but **do not extend the server wait cap** or restart an expired wait; values below 30s shorten the overall command deadline. Cancellation and expiry return `Canceled` and `DeadlineExceeded`. A leadership change during the wait returns `Aborted`; neither that response nor `Unavailable` is transparently retried, so a new invocation is an explicit new observation that may choose a different target. Missing members return `NotFound`, non-learners `FailedPrecondition`, and malformed IDs `InvalidArgument`.
 
-A successful wait is **not voter promotion**, proof of state-machine application, or permanent readiness: later writes may immediately put the learner behind again. Observe its applied index separately if application progress matters. Learners cannot vote, lead, or contribute to quorum. No automatic promotion, voter addition, or member removal is supported yet. The original cluster scripts only manage node1–node3; stop node4 separately and retain its data directory for recovery.
+A successful wait is **not itself voter promotion**, proof of state-machine application, or permanent readiness: later writes may immediately put the learner behind again. `promote-learner node4 --timeout 30s` performs the voter change through a committed joint configuration, requiring majorities of both old and new voter sets for elections and commits. The learner must be caught up through the current committed prefix and acknowledge the joint configuration in the current leader term before the final stable configuration is proposed. Repeating promotion after it is already complete is idempotent; retrying while a matching joint transition is in progress resumes that transition. A leadership change aborts the current promotion attempt; rerun the command against the cluster to resume safely. Promotion does not add a node's process or data directory automatically. Member removal and general voter-set replacement are not exposed. The original cluster scripts only manage node1–node3; stop node4 separately and retain its data directory for recovery.
 
 The administrative service currently shares the unauthenticated gRPC listener. Use it only on a trusted local/private network.
 
@@ -337,8 +338,7 @@ The administrative service currently shares the unauthenticated gRPC listener. U
 
 ArbiterDB is a systems-learning project, not a production database. Current limitations include:
 
-- the voter set is static; dynamic addition is supported only for non-voting learners;
-- no learner promotion, member removal, or joint-consensus voter changes;
+- dynamic voter addition is supported through learner promotion and joint consensus; member removal and general voter-set replacement are not exposed;
 - unary whole-snapshot transfer rather than chunked streaming;
 - no snapshot checksum, compression, or resume support;
 - no ReadIndex-based linearizable read implementation;
@@ -346,12 +346,12 @@ ArbiterDB is a systems-learning project, not a production database. Current limi
 - no authentication, TLS configuration, authorization, quotas, or multi-tenancy;
 - no cross-file transactional storage layer for snapshot, log, and metadata updates.
 
-Dynamic membership must be implemented as committed Raft configuration changes—ideally learner catch-up followed by joint consensus—not by simply editing the peer list.
+Dynamic membership is represented by committed Raft configuration log entries. Do not manually edit the peer list to change voters.
 
 ## Roadmap
 
 - Fault-injection and multi-process integration testing
-- Joint-consensus learner promotion and member removal
+- Voter removal and general joint-consensus configuration replacement
 - Chunked snapshot transfer with checksums
 - ReadIndex-based linearizable reads
 - TLS and administrative API separation

@@ -17,6 +17,8 @@ service AdminService {
     rpc AddLearner(AddLearnerRequest) returns (AddLearnerResponse);
     // Waits for current-term replication to a fixed commit-index target.
     rpc WaitLearner(WaitLearnerRequest) returns (WaitLearnerResponse);
+        // Promotes a caught-up learner through joint consensus.
+        rpc PromoteLearner(PromoteLearnerRequest) returns (PromoteLearnerResponse);
 }
 
 service RaftService {
@@ -116,6 +118,14 @@ message WaitLearnerResponse {
     uint64 term = 2;
     uint64 target_index = 3;
     uint64 match_index = 4;
+}
+
+message PromoteLearnerRequest {
+    string id = 1;
+}
+
+message PromoteLearnerResponse {
+    bool success = 1;
 }
 
 message RequestVoteRequest {

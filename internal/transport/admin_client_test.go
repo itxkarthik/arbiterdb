@@ -19,12 +19,17 @@ import (
 
 type testAdminService struct {
 	api.UnimplementedAdminServiceServer
-	wait func(context.Context, *api.WaitLearnerRequest) (*api.WaitLearnerResponse, error)
-	list func(context.Context) (*api.ListMembersResponse, error)
+	wait    func(context.Context, *api.WaitLearnerRequest) (*api.WaitLearnerResponse, error)
+	promote func(context.Context, *api.PromoteLearnerRequest) (*api.PromoteLearnerResponse, error)
+	list    func(context.Context) (*api.ListMembersResponse, error)
 }
 
 func (s *testAdminService) WaitLearner(ctx context.Context, req *api.WaitLearnerRequest) (*api.WaitLearnerResponse, error) {
 	return s.wait(ctx, req)
+}
+
+func (s *testAdminService) PromoteLearner(ctx context.Context, req *api.PromoteLearnerRequest) (*api.PromoteLearnerResponse, error) {
+	return s.promote(ctx, req)
 }
 
 func (s *testAdminService) ListMembers(ctx context.Context, _ *api.ListMembersRequest) (*api.ListMembersResponse, error) {
@@ -160,6 +165,35 @@ func TestAdminClientWaitLearnerRedirectsBounded(t *testing.T) {
 	_, err = client.WaitLearner(ctx, "node4")
 	if !errors.Is(err, ErrLeaderUnavailable) || calls.Load() != 3 {
 		t.Fatalf("error=%v calls=%d", err, calls.Load())
+	}
+}
+
+func TestAdminClientPromoteLearnerFollowsRedirectAndIsIdempotent(t *testing.T) {
+	client, err := NewClusterClient([]string{"follower"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	var followerCalls, leaderCalls atomic.Int32
+	cacheTestAdmin(t, client, "follower", &testAdminService{promote: func(ctx context.Context, _ *api.PromoteLearnerRequest) (*api.PromoteLearnerResponse, error) {
+		followerCalls.Add(1)
+		_ = grpc.SetHeader(ctx, metadata.Pairs("arbiterdb-error", "not-leader", "arbiterdb-leader-address", "leader"))
+		return nil, status.Error(codes.FailedPrecondition, "not leader")
+	}})
+	cacheTestAdmin(t, client, "leader", &testAdminService{promote: func(_ context.Context, req *api.PromoteLearnerRequest) (*api.PromoteLearnerResponse, error) {
+		leaderCalls.Add(1)
+		if req.GetId() != "node4" {
+			t.Errorf("promotion ID = %q", req.GetId())
+		}
+		return &api.PromoteLearnerResponse{Success: true}, nil
+	}})
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if err := client.PromoteLearner(ctx, "node4"); err != nil {
+		t.Fatal(err)
+	}
+	if followerCalls.Load() != 1 || leaderCalls.Load() != 1 || client.initialTarget() != "leader" {
+		t.Fatalf("calls follower=%d leader=%d cached=%q", followerCalls.Load(), leaderCalls.Load(), client.initialTarget())
 	}
 }
 

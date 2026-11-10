@@ -235,9 +235,10 @@ var KVService_ServiceDesc = grpc.ServiceDesc{
 }
 
 const (
-	AdminService_ListMembers_FullMethodName = "/api.AdminService/ListMembers"
-	AdminService_AddLearner_FullMethodName  = "/api.AdminService/AddLearner"
-	AdminService_WaitLearner_FullMethodName = "/api.AdminService/WaitLearner"
+	AdminService_ListMembers_FullMethodName    = "/api.AdminService/ListMembers"
+	AdminService_AddLearner_FullMethodName     = "/api.AdminService/AddLearner"
+	AdminService_WaitLearner_FullMethodName    = "/api.AdminService/WaitLearner"
+	AdminService_PromoteLearner_FullMethodName = "/api.AdminService/PromoteLearner"
 )
 
 // AdminServiceClient is the client API for AdminService service.
@@ -248,6 +249,8 @@ type AdminServiceClient interface {
 	AddLearner(ctx context.Context, in *AddLearnerRequest, opts ...grpc.CallOption) (*AddLearnerResponse, error)
 	// Waits for current-term replication to a fixed commit-index target.
 	WaitLearner(ctx context.Context, in *WaitLearnerRequest, opts ...grpc.CallOption) (*WaitLearnerResponse, error)
+	// Promotes a caught-up learner through joint consensus.
+	PromoteLearner(ctx context.Context, in *PromoteLearnerRequest, opts ...grpc.CallOption) (*PromoteLearnerResponse, error)
 }
 
 type adminServiceClient struct {
@@ -288,6 +291,16 @@ func (c *adminServiceClient) WaitLearner(ctx context.Context, in *WaitLearnerReq
 	return out, nil
 }
 
+func (c *adminServiceClient) PromoteLearner(ctx context.Context, in *PromoteLearnerRequest, opts ...grpc.CallOption) (*PromoteLearnerResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PromoteLearnerResponse)
+	err := c.cc.Invoke(ctx, AdminService_PromoteLearner_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // AdminServiceServer is the server API for AdminService service.
 // All implementations must embed UnimplementedAdminServiceServer
 // for forward compatibility.
@@ -296,6 +309,8 @@ type AdminServiceServer interface {
 	AddLearner(context.Context, *AddLearnerRequest) (*AddLearnerResponse, error)
 	// Waits for current-term replication to a fixed commit-index target.
 	WaitLearner(context.Context, *WaitLearnerRequest) (*WaitLearnerResponse, error)
+	// Promotes a caught-up learner through joint consensus.
+	PromoteLearner(context.Context, *PromoteLearnerRequest) (*PromoteLearnerResponse, error)
 	mustEmbedUnimplementedAdminServiceServer()
 }
 
@@ -314,6 +329,9 @@ func (UnimplementedAdminServiceServer) AddLearner(context.Context, *AddLearnerRe
 }
 func (UnimplementedAdminServiceServer) WaitLearner(context.Context, *WaitLearnerRequest) (*WaitLearnerResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method WaitLearner not implemented")
+}
+func (UnimplementedAdminServiceServer) PromoteLearner(context.Context, *PromoteLearnerRequest) (*PromoteLearnerResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method PromoteLearner not implemented")
 }
 func (UnimplementedAdminServiceServer) mustEmbedUnimplementedAdminServiceServer() {}
 func (UnimplementedAdminServiceServer) testEmbeddedByValue()                      {}
@@ -390,6 +408,24 @@ func _AdminService_WaitLearner_Handler(srv interface{}, ctx context.Context, dec
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AdminService_PromoteLearner_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PromoteLearnerRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).PromoteLearner(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_PromoteLearner_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).PromoteLearner(ctx, req.(*PromoteLearnerRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // AdminService_ServiceDesc is the grpc.ServiceDesc for AdminService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -408,6 +444,10 @@ var AdminService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "WaitLearner",
 			Handler:    _AdminService_WaitLearner_Handler,
+		},
+		{
+			MethodName: "PromoteLearner",
+			Handler:    _AdminService_PromoteLearner_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

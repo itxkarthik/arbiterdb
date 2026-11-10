@@ -199,6 +199,29 @@ func TestAdminWaitLearnerReadyAndProgress(t *testing.T) {
 	}
 }
 
+func TestAdminPromoteLearnerUsesJointConsensus(t *testing.T) {
+	server, tr := newAdminProgressServer(t)
+	tr.learnerReady.Store(true)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	response, err := server.PromoteLearner(ctx, &api.PromoteLearnerRequest{Id: "node4"})
+	if err != nil || !response.GetSuccess() {
+		t.Fatalf("promotion response=%v error=%v", response, err)
+	}
+	membership, err := server.ListMembers(ctx, &api.ListMembersRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if membership.GetSelfRole() != "voter" {
+		t.Fatalf("self role after promotion = %s", membership.GetSelfRole())
+	}
+	for _, member := range membership.GetMembers() {
+		if member.GetId() == "node4" && member.GetRole() != "voter" {
+			t.Fatalf("promoted member role = %s", member.GetRole())
+		}
+	}
+}
+
 func TestAdminWaitLearnerLeadershipInterrupted(t *testing.T) {
 	server, _ := newAdminProgressServer(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)

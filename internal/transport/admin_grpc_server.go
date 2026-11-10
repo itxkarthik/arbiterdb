@@ -79,6 +79,34 @@ func (s *AdminGRPCServer) WaitLearner(ctx context.Context, req *api.WaitLearnerR
 	}
 }
 
+func (s *AdminGRPCServer) PromoteLearner(ctx context.Context, req *api.PromoteLearnerRequest) (*api.PromoteLearnerResponse, error) {
+	if req == nil || strings.TrimSpace(req.GetId()) == "" {
+		return nil, status.Error(codes.InvalidArgument, "member ID cannot be empty")
+	}
+	if s.node == nil {
+		return nil, status.Error(codes.FailedPrecondition, "Raft node is not configured")
+	}
+	err := s.node.PromoteLearner(ctx, req.GetId())
+	switch {
+	case err == nil:
+		return &api.PromoteLearnerResponse{Success: true}, nil
+	case errors.Is(err, raft.ErrInvalidMember):
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	case errors.Is(err, raft.ErrMemberNotFound):
+		return nil, status.Error(codes.NotFound, err.Error())
+	case errors.Is(err, raft.ErrNotLearner):
+		return nil, status.Error(codes.FailedPrecondition, err.Error())
+	case errors.Is(err, raft.ErrConfigurationInProgress), errors.Is(err, raft.ErrLeadershipLost), errors.Is(err, raft.ErrNotLeader):
+		var notLeader *raft.NotLeaderError
+		if errors.As(err, &notLeader) {
+			return nil, raftProposalStatus(ctx, notLeader)
+		}
+		return nil, status.Error(codes.Aborted, err.Error())
+	default:
+		return nil, raftProposalStatus(ctx, err)
+	}
+}
+
 func (s *AdminGRPCServer) AddLearner(ctx context.Context, req *api.AddLearnerRequest) (*api.AddLearnerResponse, error) {
 	if req == nil {
 		return nil, status.Error(codes.InvalidArgument, "request cannot be nil")

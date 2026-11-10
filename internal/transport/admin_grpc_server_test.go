@@ -29,6 +29,22 @@ func TestAdminAddLearnerValidationAndLeaderRequirement(t *testing.T) {
 	}
 }
 
+func TestAdminPromoteLearnerValidation(t *testing.T) {
+	server := NewAdminGRPCServer(newTestRaftNode(t, "node1", nil))
+	for _, request := range []*api.PromoteLearnerRequest{nil, {}, {Id: " "}} {
+		_, err := server.PromoteLearner(t.Context(), request)
+		if status.Code(err) != codes.InvalidArgument {
+			t.Fatalf("request=%v error=%v", request, err)
+		}
+	}
+	if _, err := NewAdminGRPCServer(nil).PromoteLearner(t.Context(), &api.PromoteLearnerRequest{Id: "node4"}); status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("missing node: %v", err)
+	}
+	if _, err := server.PromoteLearner(t.Context(), &api.PromoteLearnerRequest{Id: "node4"}); status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("follower promotion: %v", err)
+	}
+}
+
 func TestAdminAddLearnerAndListMembers(t *testing.T) {
 	node, applyCh, appliedCh := newTestRaftNodeChannels(t, "node1", nil, nil)
 	ctx, cancel := context.WithCancel(t.Context())
