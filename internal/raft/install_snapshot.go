@@ -17,6 +17,9 @@ type SnapshotApplyMsg struct {
 }
 
 func (n *Node) HandleInstallSnapshot(req InstallSnapshotRequest) (InstallSnapshotResponse, error) {
+	n.snapshotGate.Lock()
+	defer n.snapshotGate.Unlock()
+
 	n.mu.Lock()
 	if req.Term < n.currentTerm {
 		response := InstallSnapshotResponse{Term: n.currentTerm}
@@ -52,6 +55,12 @@ func (n *Node) HandleInstallSnapshot(req InstallSnapshotRequest) (InstallSnapsho
 		n.mu.Unlock()
 		return response, err
 	}
+	voterConfiguration, err := decodeSnapshotVoterConfiguration(req.VoterConfiguration, req.LastIncludedIndex)
+	if err != nil {
+		response := InstallSnapshotResponse{Term: n.currentTerm}
+		n.mu.Unlock()
+		return response, err
+	}
 	if n.snapshotStore == nil {
 		response := InstallSnapshotResponse{Term: n.currentTerm}
 		n.mu.Unlock()
@@ -74,6 +83,7 @@ func (n *Node) HandleInstallSnapshot(req InstallSnapshotRequest) (InstallSnapsho
 	applyCh := n.snapshotApplyCh
 	requestTerm := req.Term
 	data := append([]byte(nil), req.Data...)
+	voterConfigurationData := append([]byte(nil), req.VoterConfiguration...)
 	n.mu.Unlock()
 
 	// Persist the complete state before replacing the local log prefix. A crash
@@ -83,8 +93,9 @@ func (n *Node) HandleInstallSnapshot(req InstallSnapshotRequest) (InstallSnapsho
 			LastIncludedIndex: req.LastIncludedIndex,
 			LastIncludedTerm:  req.LastIncludedTerm,
 		},
-		Data:           data,
-		LearnerRecords: append([]byte(nil), req.LearnerRecords...),
+		Data:               data,
+		LearnerRecords:     append([]byte(nil), req.LearnerRecords...),
+		VoterConfiguration: voterConfigurationData,
 	}); err != nil {
 		return InstallSnapshotResponse{Term: n.CurrentTerm()}, fmt.Errorf("save installed snapshot: %w", err)
 	}
@@ -109,6 +120,11 @@ func (n *Node) HandleInstallSnapshot(req InstallSnapshotRequest) (InstallSnapsho
 	if err := n.restoreLearnersLocked(req.LearnerRecords, req.LastIncludedIndex); err != nil {
 		return InstallSnapshotResponse{Term: n.currentTerm}, err
 	}
+	if voterConfiguration != nil {
+		if err := n.restoreVoterConfigurationLocked(*voterConfiguration); err != nil {
+			return InstallSnapshotResponse{Term: n.currentTerm}, err
+		}
+	}
 	remaining := n.remainingAfterSnapshotLocked(req.LastIncludedIndex, req.LastIncludedTerm)
 	if err := n.persistLogEntriesLocked(remaining); err != nil {
 		return InstallSnapshotResponse{Term: n.currentTerm}, fmt.Errorf("persist log after installed snapshot: %w", err)
@@ -132,6 +148,9 @@ func (n *Node) HandleInstallSnapshot(req InstallSnapshotRequest) (InstallSnapsho
 	}
 	if n.lastApplied < req.LastIncludedIndex {
 		n.lastApplied = req.LastIncludedIndex
+	}
+	if err := n.recomputeVoterConfigurationLocked(); err != nil {
+		return InstallSnapshotResponse{Term: n.currentTerm}, fmt.Errorf("recompute voter configuration after snapshot: %w", err)
 	}
 	n.state = StateFollower
 	n.leaderID = req.LeaderID

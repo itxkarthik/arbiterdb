@@ -99,6 +99,29 @@ func (n *Node) becomeLeaderLocked() error {
 	return nil
 }
 
+// becomeLeaderForTermLocked appends a current-term no-op when this leader has
+// an inherited uncommitted suffix. Committing it makes that suffix commit-able.
+func (n *Node) becomeLeaderForTermLocked() error {
+	if err := n.becomeLeaderLocked(); err != nil {
+		return err
+	}
+	if n.lastLogIndexLocked() <= n.commitIndex {
+		return nil
+	}
+	entry, err := n.appendEntryLocked(Command{Type: CommandNoop})
+	if err != nil {
+		n.state = StateFollower
+		n.leaderID = ""
+		n.logEventLocked("leader_noop_failed", "error=%q", err)
+		n.notifyProgressLocked()
+		return err
+	}
+	n.logEventLocked("leader_noop_appended", "index=%d", entry.Index)
+	n.advanceCommitIndexLocked()
+	n.notifyProgressLocked()
+	return nil
+}
+
 func (n *Node) becomeFollower(term uint64) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -170,7 +193,11 @@ func (n *Node) runElection(ctx context.Context) {
 
 	// A single-node stable configuration can elect itself immediately.
 	if configuration.HasQuorum(acknowledged) {
-		_ = n.becomeLeaderLocked()
+		if n.becomeLeaderForTermLocked() == nil {
+			n.mu.Unlock()
+			go n.replicateToAll(ctx)
+			return
+		}
 		n.mu.Unlock()
 		return
 	}
@@ -225,13 +252,16 @@ func (n *Node) runElection(ctx context.Context) {
 			if !wonElection && n.state == StateCandidate && n.currentTerm == term && result.response.Term == term && result.response.VoteGranted {
 				acknowledged[result.peerID] = true
 				if configuration.HasQuorum(acknowledged) {
-					if err := n.becomeLeaderLocked(); err == nil {
+					if err := n.becomeLeaderForTermLocked(); err == nil {
 						wonElection = true
 					}
 				}
 			}
 			n.mu.Unlock()
 		}
+	}
+	if wonElection {
+		go n.replicateToAll(ctx)
 	}
 }
 

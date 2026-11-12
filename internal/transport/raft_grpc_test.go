@@ -17,6 +17,17 @@ import (
 
 const raftTestBufferSize = 1024 * 1024
 
+func TestRaftLogEntryCodecPreservesNoop(t *testing.T) {
+	want := raft.LogEntry{Index: 7, Term: 3, Command: raft.Command{Type: raft.CommandNoop}}
+	got, err := protoLogEntryToRaft(raftLogEntryToProto(want))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
+		t.Fatalf("round-trip no-op = %+v, want %+v", got, want)
+	}
+}
+
 func TestGRPCRaftTransportRequestVote(t *testing.T) {
 	listener := bufconn.Listen(raftTestBufferSize)
 

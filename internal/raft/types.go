@@ -35,6 +35,7 @@ const (
 	CommandAddLearner
 	CommandBeginJointConfiguration
 	CommandFinalizeConfiguration
+	CommandNoop
 )
 
 func (c CommandType) String() string {
@@ -49,6 +50,8 @@ func (c CommandType) String() string {
 		return "BEGIN_JOINT_CONFIGURATION"
 	case CommandFinalizeConfiguration:
 		return "FINALIZE_CONFIGURATION"
+	case CommandNoop:
+		return "NOOP"
 	default:
 		return "UNKNOWN"
 	}
@@ -62,6 +65,12 @@ type Command struct {
 }
 
 func (c Command) Validate() error {
+	if c.Type == CommandNoop {
+		if c.RequestID != "" || c.Key != "" || c.Value != "" {
+			return fmt.Errorf("NOOP command cannot contain a request ID, key, or value")
+		}
+		return nil
+	}
 	if c.Type == CommandBeginJointConfiguration || c.Type == CommandFinalizeConfiguration {
 		if c.Key != "" || c.RequestID != "" {
 			return fmt.Errorf("configuration commands cannot contain a key or request ID")

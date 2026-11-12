@@ -58,13 +58,17 @@ func run(cfg config.NodeConfig) error {
 		return fmt.Errorf("create snapshot store: %w", err)
 	}
 	lastIncludedIndex := uint64(0)
+	var snapshotMetadata snapshot.Metadata
 	var snapshotLearners []byte
+	var snapshotVoterConfiguration []byte
 	if savedSnapshot, err := snapshotStore.Load(); err == nil {
 		if err := machine.RestoreSnapshot(savedSnapshot.Data); err != nil {
 			return fmt.Errorf("restore state-machine snapshot: %w", err)
 		}
 		lastIncludedIndex = savedSnapshot.Metadata.LastIncludedIndex
+		snapshotMetadata = savedSnapshot.Metadata
 		snapshotLearners = savedSnapshot.LearnerRecords
+		snapshotVoterConfiguration = savedSnapshot.VoterConfiguration
 	} else if !errors.Is(err, snapshot.ErrNotFound) {
 		return fmt.Errorf("load snapshot: %w", err)
 	}
@@ -75,6 +79,11 @@ func run(cfg config.NodeConfig) error {
 	storage, err := raft.NewFileStorage(filepath.Join(cfg.DataDir, "raft"))
 	if err != nil {
 		return fmt.Errorf("create Raft storage: %w", err)
+	}
+	if snapshotMetadata.LastIncludedIndex > 0 {
+		if err := storage.ReconcileSnapshot(snapshotMetadata); err != nil {
+			return fmt.Errorf("reconcile Raft storage with snapshot: %w", err)
+		}
 	}
 	peers := make([]raft.Peer, 0, len(cfg.Peers))
 	leaderAddresses := map[string]string{cfg.NodeID: cfg.Address}
@@ -94,7 +103,10 @@ func run(cfg config.NodeConfig) error {
 		return fmt.Errorf("create Raft node: %w", err)
 	}
 	if err := node.RestoreSnapshotLearners(snapshotLearners, lastIncludedIndex); err != nil {
-		return fmt.Errorf("restore snapshot membership: %w", err)
+		return fmt.Errorf("restore snapshot learners: %w", err)
+	}
+	if err := node.RestoreSnapshotVoterConfiguration(snapshotVoterConfiguration, lastIncludedIndex); err != nil {
+		return fmt.Errorf("restore snapshot voter configuration: %w", err)
 	}
 	node.SetLogger(log.Default())
 	node.SetLeaderAddresses(leaderAddresses)
@@ -103,7 +115,7 @@ func run(cfg config.NodeConfig) error {
 	node.SetSnapshotApplyChannel(snapshotApplyCh)
 	node.SetSnapshotThreshold(cfg.SnapshotThreshold)
 
-	go runStateMachine(ctx, machine, applyCh, appliedCh, snapshotRequestCh, snapshotApplyCh)
+	go runStateMachine(ctx, machine, applyCh, appliedCh, snapshotRequestCh, snapshotApplyCh, node.LastApplied())
 
 	listener, err := net.Listen("tcp", cfg.Address)
 	if err != nil {
@@ -154,20 +166,29 @@ func run(cfg config.NodeConfig) error {
 	return nil
 }
 
-func runStateMachine(ctx context.Context, machine *statemachine.KVStateMachine, applyCh <-chan raft.ApplyMsg, appliedCh chan<- raft.AppliedMsg, snapshotRequests <-chan raft.SnapshotRequest, snapshotApplies <-chan raft.SnapshotApplyMsg) {
+func runStateMachine(ctx context.Context, machine *statemachine.KVStateMachine, applyCh <-chan raft.ApplyMsg, appliedCh chan<- raft.AppliedMsg, snapshotRequests <-chan raft.SnapshotRequest, snapshotApplies <-chan raft.SnapshotApplyMsg, appliedIndex uint64) {
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case msg := <-applyCh:
 			err := machine.ApplyAt(msg.Index, msg.Term, msg.Command)
+			if err == nil {
+				appliedIndex = msg.Index
+			}
 			select {
 			case <-ctx.Done():
 				return
 			case appliedCh <- raft.AppliedMsg{Index: msg.Index, Term: msg.Term, Err: err}:
 			}
 		case request := <-snapshotRequests:
-			data, err := machine.Snapshot()
+			var data []byte
+			var err error
+			if request.Index != appliedIndex {
+				err = fmt.Errorf("snapshot requested at index %d while state machine is at %d", request.Index, appliedIndex)
+			} else {
+				data, err = machine.Snapshot()
+			}
 			select {
 			case <-ctx.Done():
 				return
@@ -175,6 +196,9 @@ func runStateMachine(ctx context.Context, machine *statemachine.KVStateMachine, 
 			}
 		case request := <-snapshotApplies:
 			err := machine.InstallSnapshot(request.Data)
+			if err == nil {
+				appliedIndex = request.LastIncludedIndex
+			}
 			select {
 			case <-ctx.Done():
 				return

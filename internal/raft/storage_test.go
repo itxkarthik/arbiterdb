@@ -7,6 +7,8 @@ import (
 	"os"
 	"reflect"
 	"testing"
+
+	"github.com/itxkarthik/arbiterdb/internal/snapshot"
 )
 
 type failingStorage struct {
@@ -47,6 +49,63 @@ func TestIDAwareNodePersistsPeerDirectory(t *testing.T) {
 	}
 	if got := restarted.PeerDirectory(); !reflect.DeepEqual(got, peers) {
 		t.Fatalf("recovered peer directory = %+v, want %+v", got, peers)
+	}
+}
+
+func TestFileStorageReconcilesSnapshotAfterPartialCompaction(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		entries []LogEntry
+	}{
+		{
+			name: "snapshot saved before log rewrite",
+			entries: []LogEntry{
+				{Index: 1, Term: 1, Command: Command{Type: CommandPut, Key: "a", Value: "1"}},
+				{Index: 2, Term: 1, Command: Command{Type: CommandPut, Key: "b", Value: "2"}},
+				{Index: 3, Term: 2, Command: Command{Type: CommandPut, Key: "c", Value: "3"}},
+			},
+		},
+		{
+			name: "log rewritten before boundary",
+			entries: []LogEntry{
+				{Index: 3, Term: 2, Command: Command{Type: CommandPut, Key: "c", Value: "3"}},
+			},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			storage, err := NewFileStorage(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := storage.SaveLog(test.entries); err != nil {
+				t.Fatal(err)
+			}
+			if err := storage.SaveAppliedIndex(3); err != nil {
+				t.Fatal(err)
+			}
+			metadata := snapshot.Metadata{LastIncludedIndex: 2, LastIncludedTerm: 1}
+			if err := storage.ReconcileSnapshot(metadata); err != nil {
+				t.Fatal(err)
+			}
+			boundary, term, err := storage.LoadSnapshotBoundary()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if boundary != 2 || term != 1 {
+				t.Fatalf("recovered snapshot boundary = %d/%d", boundary, term)
+			}
+			entries, err := storage.LoadLog()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(entries) != 1 || entries[0].Index != 3 {
+				t.Fatalf("recovered suffix = %+v", entries)
+			}
+			applied, err := storage.LoadAppliedIndex()
+			if err != nil || applied != 3 {
+				t.Fatalf("recovered applied index = %d, error=%v", applied, err)
+			}
+		})
 	}
 }
 

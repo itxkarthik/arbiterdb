@@ -3,6 +3,7 @@
 package raft
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -90,11 +91,13 @@ type Node struct {
 
 	storage         Storage
 	snapshotStore   snapshot.Store
+	snapshotGate    sync.Mutex
 	leaderAddresses map[string]string
 
-	applyErr error
-	metrics  nodeMetrics
-	logger   *log.Logger
+	applyErr   error
+	runContext context.Context
+	metrics    nodeMetrics
+	logger     *log.Logger
 
 	progressCh        chan struct{}
 	applyCh           chan ApplyMsg
@@ -102,7 +105,6 @@ type Node struct {
 	snapshotRequestCh chan SnapshotRequest
 	snapshotApplyCh   chan SnapshotApplyMsg
 	snapshotThreshold uint64
-	snapshotTriggerCh chan uint64
 }
 
 func NewNode(id string, peers []string, storage Storage, applyCh chan ApplyMsg, appliedCh chan AppliedMsg) (*Node, error) {
@@ -171,7 +173,6 @@ func newNodeWithMembership(id string, selfRole MemberRole, peers []string, peerA
 		replicationFailureLog:       make(map[string]time.Time),
 		progressCh:                  make(chan struct{}),
 		leaderAddresses:             make(map[string]string),
-		snapshotTriggerCh:           make(chan uint64, 1),
 		logger:                      log.New(io.Discard, "", 0),
 	}
 }

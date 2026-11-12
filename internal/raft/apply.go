@@ -97,13 +97,15 @@ func (n *Node) runApplyLoop(ctx context.Context) {
 		}
 		n.lastApplied = entry.Index
 		n.applyErr = nil
-		if n.snapshotThreshold > 0 && n.lastApplied-n.lastIncludedIndex >= n.snapshotThreshold {
-			select {
-			case n.snapshotTriggerCh <- n.lastApplied:
-			default:
-			}
-		}
+		snapshotIndex := n.lastApplied
+		shouldSnapshot := n.snapshotThreshold > 0 && snapshotIndex-n.lastIncludedIndex >= n.snapshotThreshold
 		n.notifyProgressLocked()
 		n.mu.Unlock()
+
+		if shouldSnapshot {
+			// Pause delivery of later entries until the state-machine worker has
+			// exported this exact applied prefix.
+			_ = n.CreateSnapshotFromStateMachine(snapshotIndex)
+		}
 	}
 }

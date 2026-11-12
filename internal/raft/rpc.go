@@ -37,12 +37,13 @@ type AppendEntriesTransport interface {
 }
 
 type InstallSnapshotRequest struct {
-	Term              uint64
-	LeaderID          string
-	LastIncludedIndex uint64
-	LastIncludedTerm  uint64
-	Data              []byte
-	LearnerRecords    []byte
+	Term               uint64
+	LeaderID           string
+	LastIncludedIndex  uint64
+	LastIncludedTerm   uint64
+	Data               []byte
+	LearnerRecords     []byte
+	VoterConfiguration []byte
 }
 type InstallSnapshotResponse struct{ Term uint64 }
 type InstallSnapshotTransport interface {

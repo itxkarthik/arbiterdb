@@ -6,6 +6,10 @@ import (
 )
 
 func (n *Node) Run(ctx context.Context) {
+	n.mu.Lock()
+	n.runContext = ctx
+	n.mu.Unlock()
+
 	var wg sync.WaitGroup
 
 	wg.Go(func() {
@@ -18,10 +22,6 @@ func (n *Node) Run(ctx context.Context) {
 
 	wg.Go(func() {
 		n.runApplyLoop(ctx)
-	})
-
-	wg.Go(func() {
-		n.runSnapshotLoop(ctx)
 	})
 
 	wg.Wait()

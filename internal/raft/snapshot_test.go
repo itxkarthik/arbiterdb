@@ -1,6 +1,7 @@
 package raft
 
 import (
+	"encoding/json"
 	"errors"
 	"testing"
 
@@ -54,6 +55,70 @@ func TestCreateSnapshotCompactsAppliedLog(t *testing.T) {
 	}
 	if saved.Metadata.LastIncludedIndex != 2 || saved.Metadata.LastIncludedTerm != 1 || string(saved.Data) != "state-at-2" {
 		t.Fatalf("saved snapshot = %#v", saved)
+	}
+	var savedConfiguration VoterConfiguration
+	if err := json.Unmarshal(saved.VoterConfiguration, &savedConfiguration); err != nil {
+		t.Fatal(err)
+	}
+	if !sameVoterSet(savedConfiguration.OldVoters, []string{"node1"}) || savedConfiguration.Joint {
+		t.Fatalf("snapshot voter configuration = %+v", savedConfiguration)
+	}
+}
+
+func TestRestoreSnapshotVoterConfigurationPersistsAcrossRestart(t *testing.T) {
+	storage, err := NewFileStorage(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	peers := []Peer{
+		{ID: "node2", Address: "node2", Role: MemberVoter},
+		{ID: "node3", Address: "node3", Role: MemberVoter},
+		{ID: "node4", Address: "node4", Role: MemberLearner},
+	}
+	newNode := func() *Node {
+		node, err := NewNodeWithRaftTransportMembership(
+			"node1", MemberVoter, peers, storage, snapshotTestTransport{},
+			make(chan ApplyMsg, 1), make(chan AppliedMsg, 1),
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return node
+	}
+
+	node := newNode()
+	configuration := VoterConfiguration{
+		OldVoters: []string{"node1", "node2", "node3", "node4"},
+		Index:     2,
+	}
+	data, err := json.Marshal(configuration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := node.RestoreSnapshotVoterConfiguration(data, 4); err != nil {
+		t.Fatal(err)
+	}
+	if member := node.Membership().Peers[2]; member.ID != "node4" || member.Role != MemberVoter {
+		t.Fatalf("restored peer membership = %+v", member)
+	}
+
+	restarted := newNode()
+	membership := restarted.Membership()
+	if !sameVoterSet(membership.Configuration.OldVoters, configuration.OldVoters) || membership.Configuration.Index != 2 {
+		t.Fatalf("restarted voter configuration = %+v", membership.Configuration)
+	}
+	if membership.Peers[2].Role != MemberVoter {
+		t.Fatalf("restarted promoted peer role = %s", membership.Peers[2].Role)
+	}
+	olderConfiguration, err := json.Marshal(VoterConfiguration{OldVoters: []string{"node1", "node2", "node3"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := restarted.RestoreSnapshotVoterConfiguration(olderConfiguration, 1); err != nil {
+		t.Fatal(err)
+	}
+	if !sameVoterSet(restarted.Membership().Configuration.OldVoters, configuration.OldVoters) {
+		t.Fatalf("older snapshot downgraded persisted voter configuration: %+v", restarted.Membership().Configuration)
 	}
 }
 

@@ -3,6 +3,7 @@ package raft
 import (
 	"context"
 	"testing"
+	"time"
 )
 
 type jointVoteTransport map[string]bool
@@ -130,6 +131,60 @@ func TestJointElectionRequiresBothVoterSets(t *testing.T) {
 				t.Fatalf("leader=%t, want %t (state=%s)", got, test.wantLeader, node.State())
 			}
 		})
+	}
+}
+
+func TestNewLeaderNoopCommitsInterruptedJointConfiguration(t *testing.T) {
+	cluster := newTestCluster(t, "node1", "node2", "node3")
+	candidate := cluster.Node("node1")
+	candidate.mu.Lock()
+	candidate.currentTerm = 1
+	joint, err := configurationCommand(CommandBeginJointConfiguration, VoterConfiguration{
+		OldVoters: []string{"node1", "node2", "node3"},
+		NewVoters: []string{"node1", "node2"},
+		Joint:     true,
+	})
+	if err != nil {
+		candidate.mu.Unlock()
+		t.Fatal(err)
+	}
+	if _, err := candidate.appendEntryLocked(joint); err != nil {
+		candidate.mu.Unlock()
+		t.Fatal(err)
+	}
+	final, err := configurationCommand(CommandFinalizeConfiguration, VoterConfiguration{
+		OldVoters: []string{"node1", "node2"},
+	})
+	if err != nil {
+		candidate.mu.Unlock()
+		t.Fatal(err)
+	}
+	if _, err := candidate.appendEntryLocked(final); err != nil {
+		candidate.mu.Unlock()
+		t.Fatal(err)
+	}
+	candidate.mu.Unlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	candidate.runElection(ctx)
+	if candidate.State() != StateLeader {
+		t.Fatalf("candidate did not become leader: state=%s", candidate.State())
+	}
+	entries := candidate.LogEntries()
+	if len(entries) != 3 || entries[2].Command.Type != CommandNoop || entries[2].Term != candidate.CurrentTerm() {
+		t.Fatalf("new leader log does not end with a current-term no-op: %+v", entries)
+	}
+	waitForApplied(t, candidate, 3)
+	if config := candidate.Membership().Configuration; config.Joint || !sameVoterSet(config.OldVoters, []string{"node1", "node2"}) {
+		t.Fatalf("interrupted joint configuration was not finalized: %+v", config)
+	}
+
+	candidate.replicateToAll(ctx)
+	follower := cluster.Node("node2")
+	waitForApplied(t, follower, 3)
+	if config := follower.Membership().Configuration; config.Joint || !sameVoterSet(config.OldVoters, []string{"node1", "node2"}) {
+		t.Fatalf("follower did not apply recovered configuration: %+v", config)
 	}
 }
 

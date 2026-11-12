@@ -2,6 +2,7 @@ package raft
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -19,29 +20,20 @@ type SnapshotResult struct {
 	Err  error
 }
 
-func (n *Node) runSnapshotLoop(ctx context.Context) {
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case index := <-n.snapshotTriggerCh:
-			// Snapshotting is an optimization. CreateSnapshot leaves the log
-			// intact on failure, so consensus can continue and a later trigger
-			// can retry the work.
-			_ = n.CreateSnapshotFromStateMachine(index)
-		}
-	}
-}
-
 var (
-	ErrSnapshotUnavailable       = errors.New("snapshot store is not configured")
-	ErrSnapshotBeyondApplied     = errors.New("snapshot index exceeds last applied")
-	ErrSnapshotAlreadyCreated    = errors.New("snapshot index is already compacted")
-	ErrSnapshotIndexMissing      = errors.New("snapshot index does not exist")
-	ErrSnapshotWorkerUnavailable = errors.New("snapshot worker is not configured")
+	ErrSnapshotUnavailable              = errors.New("snapshot store is not configured")
+	ErrSnapshotBeyondApplied            = errors.New("snapshot index exceeds last applied")
+	ErrSnapshotAlreadyCreated           = errors.New("snapshot index is already compacted")
+	ErrSnapshotIndexMissing             = errors.New("snapshot index does not exist")
+	ErrSnapshotWorkerUnavailable        = errors.New("snapshot worker is not configured")
+	ErrSnapshotConfigurationUnavailable = errors.New("voter configuration is newer than the requested snapshot index")
+	ErrInvalidSnapshotConfiguration     = errors.New("snapshot contains an invalid voter configuration")
 )
 
 func (n *Node) CreateSnapshotFromStateMachine(index uint64) error {
+	n.snapshotGate.Lock()
+	defer n.snapshotGate.Unlock()
+
 	n.mu.RLock()
 	if n.snapshotRequestCh == nil {
 		n.mu.RUnlock()
@@ -53,24 +45,43 @@ func (n *Node) CreateSnapshotFromStateMachine(index uint64) error {
 	}
 	entry, ok := n.entryAtIndexLocked(index)
 	requestCh := n.snapshotRequestCh
+	ctx := n.runContext
 	n.mu.RUnlock()
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if !ok {
 		return ErrSnapshotIndexMissing
 	}
 
 	resultCh := make(chan SnapshotResult, 1)
-	requestCh <- SnapshotRequest{Index: index, Term: entry.Term, Result: resultCh}
-	result := <-resultCh
+	select {
+	case requestCh <- SnapshotRequest{Index: index, Term: entry.Term, Result: resultCh}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	var result SnapshotResult
+	select {
+	case result = <-resultCh:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 	if result.Err != nil {
 		return result.Err
 	}
-	return n.CreateSnapshot(index, result.Data)
+	return n.createSnapshot(index, result.Data)
 }
 
 // CreateSnapshot persists data representing state through index, then removes
 // the represented log prefix. data must be produced by the state machine at
 // exactly index; callers must not compact before that entry is applied.
 func (n *Node) CreateSnapshot(index uint64, data []byte) error {
+	n.snapshotGate.Lock()
+	defer n.snapshotGate.Unlock()
+	return n.createSnapshot(index, data)
+}
+
+func (n *Node) createSnapshot(index uint64, data []byte) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 
@@ -88,14 +99,22 @@ func (n *Node) CreateSnapshot(index uint64, data []byte) error {
 		return ErrSnapshotIndexMissing
 	}
 
+	if n.committedVoterConfiguration.Index > index {
+		return ErrSnapshotConfigurationUnavailable
+	}
 	learnerRecords, err := n.learnerSnapshotLocked(index)
 	if err != nil {
 		return err
 	}
+	voterConfiguration, err := json.Marshal(n.committedVoterConfiguration)
+	if err != nil {
+		return fmt.Errorf("encode snapshot voter configuration: %w", err)
+	}
 	if err := n.snapshotStore.Save(snapshot.Snapshot{
-		Metadata:       snapshot.Metadata{LastIncludedIndex: index, LastIncludedTerm: entry.Term},
-		Data:           append([]byte(nil), data...),
-		LearnerRecords: learnerRecords,
+		Metadata:           snapshot.Metadata{LastIncludedIndex: index, LastIncludedTerm: entry.Term},
+		Data:               append([]byte(nil), data...),
+		LearnerRecords:     learnerRecords,
+		VoterConfiguration: voterConfiguration,
 	}); err != nil {
 		return fmt.Errorf("save snapshot: %w", err)
 	}
@@ -117,4 +136,88 @@ func (n *Node) CreateSnapshot(index uint64, data []byte) error {
 	n.metrics.snapshotsCreated.Add(1)
 	n.logEventLocked("snapshot_created", "last_included_index=%d last_included_term=%d bytes=%d", index, entry.Term, len(data))
 	return nil
+}
+
+func decodeSnapshotVoterConfiguration(data []byte, snapshotIndex uint64) (*VoterConfiguration, error) {
+	if len(data) == 0 {
+		return nil, nil
+	}
+	var configuration VoterConfiguration
+	if err := json.Unmarshal(data, &configuration); err != nil {
+		return nil, fmt.Errorf("%w: decode: %v", ErrInvalidSnapshotConfiguration, err)
+	}
+	if err := configuration.Validate(); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidSnapshotConfiguration, err)
+	}
+	if configuration.Index > snapshotIndex {
+		return nil, fmt.Errorf("%w: config index %d exceeds snapshot index %d", ErrInvalidSnapshotConfiguration, configuration.Index, snapshotIndex)
+	}
+	return &configuration, nil
+}
+
+func (n *Node) restoreVoterConfigurationLocked(configuration VoterConfiguration) error {
+	if err := configuration.Validate(); err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalidSnapshotConfiguration, err)
+	}
+	for _, id := range append(append([]string(nil), configuration.OldVoters...), configuration.NewVoters...) {
+		if id != n.id && n.peerAddresses[id] == "" {
+			return fmt.Errorf("%w: voter %q has no peer address", ErrInvalidSnapshotConfiguration, id)
+		}
+	}
+
+	membership := n.membershipLocked()
+	membership.Configuration = configuration.Clone()
+	if !configuration.Joint {
+		membership.SelfRole = MemberLearner
+		if configurationContains(configuration, n.id) {
+			membership.SelfRole = MemberVoter
+		}
+		for i := range membership.Peers {
+			membership.Peers[i].Role = MemberLearner
+			if configurationContains(configuration, membership.Peers[i].ID) {
+				membership.Peers[i].Role = MemberVoter
+			}
+		}
+	}
+	if storage, ok := n.storage.(membershipStorage); ok {
+		if err := storage.SaveMembership(membership); err != nil {
+			return fmt.Errorf("persist snapshot voter configuration: %w", err)
+		}
+	}
+
+	n.committedVoterConfiguration = configuration.Clone()
+	n.voterConfiguration = configuration.Clone()
+	n.selfRole = membership.SelfRole
+	for _, peer := range membership.Peers {
+		n.peerRoles[peer.ID] = peer.Role
+	}
+	return nil
+}
+
+// RestoreSnapshotVoterConfiguration restores the committed voter set represented
+// by a snapshot before election or replication loops are started. Older snapshots
+// without this field retain the configuration loaded from durable membership.
+func (n *Node) RestoreSnapshotVoterConfiguration(data []byte, snapshotIndex uint64) error {
+	configuration, err := decodeSnapshotVoterConfiguration(data, snapshotIndex)
+	if err != nil || configuration == nil {
+		return err
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	persisted := n.committedVoterConfiguration
+	if persisted.Index > configuration.Index {
+		// The local membership file may contain a configuration applied after
+		// this snapshot boundary; that newer committed record is authoritative.
+		return n.recomputeVoterConfigurationLocked()
+	}
+	if persisted.Index == configuration.Index &&
+		(persisted.Joint != configuration.Joint ||
+			!sameVoterSet(persisted.OldVoters, configuration.OldVoters) ||
+			!sameVoterSet(persisted.NewVoters, configuration.NewVoters)) {
+		return fmt.Errorf("%w: persisted membership disagrees at configuration index %d", ErrInvalidSnapshotConfiguration, configuration.Index)
+	}
+	if err := n.restoreVoterConfigurationLocked(*configuration); err != nil {
+		return err
+	}
+	return n.recomputeVoterConfigurationLocked()
 }

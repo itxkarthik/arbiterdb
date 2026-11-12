@@ -123,12 +123,13 @@ func (t *GRPCRaftTransport) InstallSnapshot(ctx context.Context, peer string, re
 	}
 
 	resp, err := client.InstallSnapshot(ctx, &api.InstallSnapshotRequest{
-		Term:              req.Term,
-		LeaderId:          req.LeaderID,
-		LastIncludedIndex: req.LastIncludedIndex,
-		LastIncludedTerm:  req.LastIncludedTerm,
-		Data:              append([]byte(nil), req.Data...),
-		LearnerRecords:    append([]byte(nil), req.LearnerRecords...),
+		Term:               req.Term,
+		LeaderId:           req.LeaderID,
+		LastIncludedIndex:  req.LastIncludedIndex,
+		LastIncludedTerm:   req.LastIncludedTerm,
+		Data:               append([]byte(nil), req.Data...),
+		LearnerRecords:     append([]byte(nil), req.LearnerRecords...),
+		VoterConfiguration: append([]byte(nil), req.VoterConfiguration...),
 	})
 	if err != nil {
 		return raft.InstallSnapshotResponse{}, fmt.Errorf("install snapshot on peer %q: %w", peer, err)

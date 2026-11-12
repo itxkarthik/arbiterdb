@@ -54,12 +54,13 @@ func (s *RaftGRPCServer) InstallSnapshot(ctx context.Context, req *api.InstallSn
 	}
 
 	response, err := s.node.HandleInstallSnapshot(raft.InstallSnapshotRequest{
-		Term:              req.GetTerm(),
-		LeaderID:          req.GetLeaderId(),
-		LastIncludedIndex: req.GetLastIncludedIndex(),
-		LastIncludedTerm:  req.GetLastIncludedTerm(),
-		Data:              append([]byte(nil), req.GetData()...),
-		LearnerRecords:    append([]byte(nil), req.GetLearnerRecords()...),
+		Term:               req.GetTerm(),
+		LeaderID:           req.GetLeaderId(),
+		LastIncludedIndex:  req.GetLastIncludedIndex(),
+		LastIncludedTerm:   req.GetLastIncludedTerm(),
+		Data:               append([]byte(nil), req.GetData()...),
+		LearnerRecords:     append([]byte(nil), req.GetLearnerRecords()...),
+		VoterConfiguration: append([]byte(nil), req.GetVoterConfiguration()...),
 	})
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "handle InstallSnapshot: %v", err)

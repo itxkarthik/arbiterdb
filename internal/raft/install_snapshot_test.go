@@ -2,6 +2,7 @@ package raft
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	"github.com/itxkarthik/arbiterdb/internal/snapshot"
@@ -87,6 +88,69 @@ func TestInstallSnapshotRestoresAndRetainsMatchingSuffix(t *testing.T) {
 	}
 	if saved.Metadata.LastIncludedIndex != 2 || string(saved.Data) != "state-through-2" {
 		t.Fatalf("incorrect saved snapshot: %+v", saved)
+	}
+}
+
+func TestInstallSnapshotRestoresVoterConfiguration(t *testing.T) {
+	storage, err := NewFileStorage(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	peers := []Peer{
+		{ID: "node1", Address: "127.0.0.1:9001", Role: MemberVoter},
+		{ID: "node3", Address: "127.0.0.1:9003", Role: MemberVoter},
+		{ID: "node4", Address: "127.0.0.1:9004", Role: MemberLearner},
+	}
+	node, err := NewNodeWithRaftTransportMembership(
+		"node2", MemberVoter, peers, storage, snapshotTestTransport{},
+		make(chan ApplyMsg, 1), make(chan AppliedMsg, 1),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := snapshot.NewFileStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	applies := make(chan SnapshotApplyMsg, 1)
+	node.SetSnapshotStore(store)
+	node.SetSnapshotApplyChannel(applies)
+	go func() {
+		message := <-applies
+		message.Result <- nil
+	}()
+
+	learnerRecords, err := json.Marshal([]LearnerRecord{{
+		Index: 1,
+		Peer:  Peer{ID: "node4", Address: "127.0.0.1:9004", Role: MemberLearner},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	configuration := VoterConfiguration{OldVoters: []string{"node1", "node2", "node3", "node4"}, Index: 2}
+	configurationData, err := json.Marshal(configuration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := node.HandleInstallSnapshot(InstallSnapshotRequest{
+		Term: 1, LeaderID: "node1", LastIncludedIndex: 3, LastIncludedTerm: 1,
+		Data: []byte("state"), LearnerRecords: learnerRecords, VoterConfiguration: configurationData,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	membership := node.Membership()
+	if !sameVoterSet(membership.Configuration.OldVoters, configuration.OldVoters) || membership.Configuration.Index != 2 {
+		t.Fatalf("installed voter configuration = %+v", membership.Configuration)
+	}
+	if membership.Peers[2].ID != "node4" || membership.Peers[2].Role != MemberVoter {
+		t.Fatalf("installed promoted peer = %+v", membership.Peers[2])
+	}
+	saved, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(saved.VoterConfiguration) != string(configurationData) {
+		t.Fatalf("installed snapshot voter configuration = %s", saved.VoterConfiguration)
 	}
 }
 

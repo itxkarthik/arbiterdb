@@ -31,6 +31,7 @@ const (
 	RaftCommandType_RAFT_COMMAND_ADD_LEARNER               RaftCommandType = 3
 	RaftCommandType_RAFT_COMMAND_BEGIN_JOINT_CONFIGURATION RaftCommandType = 4
 	RaftCommandType_RAFT_COMMAND_FINALIZE_CONFIGURATION    RaftCommandType = 5
+	RaftCommandType_RAFT_COMMAND_NOOP                      RaftCommandType = 6
 )
 
 // Enum value maps for RaftCommandType.
@@ -42,6 +43,7 @@ var (
 		3: "RAFT_COMMAND_ADD_LEARNER",
 		4: "RAFT_COMMAND_BEGIN_JOINT_CONFIGURATION",
 		5: "RAFT_COMMAND_FINALIZE_CONFIGURATION",
+		6: "RAFT_COMMAND_NOOP",
 	}
 	RaftCommandType_value = map[string]int32{
 		"RAFT_COMMAND_UNKNOWN":                   0,
@@ -50,6 +52,7 @@ var (
 		"RAFT_COMMAND_ADD_LEARNER":               3,
 		"RAFT_COMMAND_BEGIN_JOINT_CONFIGURATION": 4,
 		"RAFT_COMMAND_FINALIZE_CONFIGURATION":    5,
+		"RAFT_COMMAND_NOOP":                      6,
 	}
 )
 
@@ -1363,8 +1366,10 @@ type InstallSnapshotRequest struct {
 	Data              []byte                 `protobuf:"bytes,5,opt,name=data,proto3" json:"data,omitempty"`
 	// Opaque JSON learner records managed by the Raft core.
 	LearnerRecords []byte `protobuf:"bytes,6,opt,name=learner_records,json=learnerRecords,proto3" json:"learner_records,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Opaque JSON committed voter configuration managed by the Raft core.
+	VoterConfiguration []byte `protobuf:"bytes,7,opt,name=voter_configuration,json=voterConfiguration,proto3" json:"voter_configuration,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *InstallSnapshotRequest) Reset() {
@@ -1435,6 +1440,13 @@ func (x *InstallSnapshotRequest) GetData() []byte {
 func (x *InstallSnapshotRequest) GetLearnerRecords() []byte {
 	if x != nil {
 		return x.LearnerRecords
+	}
+	return nil
+}
+
+func (x *InstallSnapshotRequest) GetVoterConfiguration() []byte {
+	if x != nil {
+		return x.VoterConfiguration
 	}
 	return nil
 }
@@ -1576,23 +1588,25 @@ const file_api_kv_proto_rawDesc = "" +
 	"\rleader_commit\x18\x06 \x01(\x04R\fleaderCommit\"E\n" +
 	"\x15AppendEntriesResponse\x12\x12\n" +
 	"\x04term\x18\x01 \x01(\x04R\x04term\x12\x18\n" +
-	"\asuccess\x18\x02 \x01(\bR\asuccess\"\xe4\x01\n" +
+	"\asuccess\x18\x02 \x01(\bR\asuccess\"\x95\x02\n" +
 	"\x16InstallSnapshotRequest\x12\x12\n" +
 	"\x04term\x18\x01 \x01(\x04R\x04term\x12\x1b\n" +
 	"\tleader_id\x18\x02 \x01(\tR\bleaderId\x12.\n" +
 	"\x13last_included_index\x18\x03 \x01(\x04R\x11lastIncludedIndex\x12,\n" +
 	"\x12last_included_term\x18\x04 \x01(\x04R\x10lastIncludedTerm\x12\x12\n" +
 	"\x04data\x18\x05 \x01(\fR\x04data\x12'\n" +
-	"\x0flearner_records\x18\x06 \x01(\fR\x0elearnerRecords\"-\n" +
+	"\x0flearner_records\x18\x06 \x01(\fR\x0elearnerRecords\x12/\n" +
+	"\x13voter_configuration\x18\a \x01(\fR\x12voterConfiguration\"-\n" +
 	"\x17InstallSnapshotResponse\x12\x12\n" +
-	"\x04term\x18\x01 \x01(\x04R\x04term*\xcd\x01\n" +
+	"\x04term\x18\x01 \x01(\x04R\x04term*\xe4\x01\n" +
 	"\x0fRaftCommandType\x12\x18\n" +
 	"\x14RAFT_COMMAND_UNKNOWN\x10\x00\x12\x14\n" +
 	"\x10RAFT_COMMAND_PUT\x10\x01\x12\x17\n" +
 	"\x13RAFT_COMMAND_DELETE\x10\x02\x12\x1c\n" +
 	"\x18RAFT_COMMAND_ADD_LEARNER\x10\x03\x12*\n" +
 	"&RAFT_COMMAND_BEGIN_JOINT_CONFIGURATION\x10\x04\x12'\n" +
-	"#RAFT_COMMAND_FINALIZE_CONFIGURATION\x10\x052\xc5\x01\n" +
+	"#RAFT_COMMAND_FINALIZE_CONFIGURATION\x10\x05\x12\x15\n" +
+	"\x11RAFT_COMMAND_NOOP\x10\x062\xc5\x01\n" +
 	"\tKVService\x12(\n" +
 	"\x03Get\x12\x0f.api.GetRequest\x1a\x10.api.GetResponse\x12(\n" +
 	"\x03Put\x12\x0f.api.PutRequest\x1a\x10.api.PutResponse\x121\n" +

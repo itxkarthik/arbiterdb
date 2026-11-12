@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
+
+	"github.com/itxkarthik/arbiterdb/internal/snapshot"
 )
 
 var (
@@ -189,6 +192,54 @@ func (s *FileStorage) LoadSnapshotBoundary() (uint64, uint64, error) {
 		return 0, 0, err
 	}
 	return state.LastIncludedIndex, state.LastIncludedTerm, nil
+}
+
+// ReconcileSnapshot makes the snapshot file authoritative after a crash between
+// snapshot persistence, log compaction, and boundary persistence. Call it before
+// constructing a Node so SetStorage sees a contiguous post-snapshot log.
+func (s *FileStorage) ReconcileSnapshot(metadata snapshot.Metadata) error {
+	if metadata.LastIncludedIndex == 0 {
+		return nil
+	}
+	boundary, boundaryTerm, err := s.LoadSnapshotBoundary()
+	if err != nil {
+		return err
+	}
+	if metadata.LastIncludedIndex < boundary {
+		return errors.New("snapshot is older than the persisted Raft boundary")
+	}
+	if metadata.LastIncludedIndex == boundary && metadata.LastIncludedTerm != boundaryTerm {
+		return errors.New("snapshot term conflicts with the persisted Raft boundary")
+	}
+	entries, err := s.LoadLog()
+	if err != nil {
+		return err
+	}
+	remaining := make([]LogEntry, 0, len(entries))
+	for _, entry := range entries {
+		if entry.Index > metadata.LastIncludedIndex {
+			remaining = append(remaining, entry)
+		}
+	}
+	if err := validateLogEntriesFrom(remaining, metadata.LastIncludedIndex); err != nil {
+		return err
+	}
+	if err := s.SaveLog(remaining); err != nil {
+		return fmt.Errorf("compact log to snapshot boundary: %w", err)
+	}
+	if err := s.SaveSnapshotBoundary(metadata.LastIncludedIndex, metadata.LastIncludedTerm); err != nil {
+		return fmt.Errorf("persist snapshot boundary: %w", err)
+	}
+	lastApplied, err := s.LoadAppliedIndex()
+	if err != nil {
+		return err
+	}
+	if lastApplied < metadata.LastIncludedIndex {
+		if err := s.SaveAppliedIndex(metadata.LastIncludedIndex); err != nil {
+			return fmt.Errorf("advance applied index to snapshot boundary: %w", err)
+		}
+	}
+	return nil
 }
 
 func (s *FileStorage) LoadAppliedIndex() (uint64, error) {
