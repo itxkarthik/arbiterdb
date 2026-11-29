@@ -100,6 +100,7 @@ type Node struct {
 	logger     *log.Logger
 
 	progressCh        chan struct{}
+	done              chan struct{} // closed when Run returns
 	applyCh           chan ApplyMsg
 	appliedCh         chan AppliedMsg
 	snapshotRequestCh chan SnapshotRequest
@@ -172,6 +173,7 @@ func newNodeWithMembership(id string, selfRole MemberRole, peers []string, peerA
 		replicationLocks:            make(map[string]*sync.Mutex),
 		replicationFailureLog:       make(map[string]time.Time),
 		progressCh:                  make(chan struct{}),
+		done:                        make(chan struct{}),
 		leaderAddresses:             make(map[string]string),
 		logger:                      log.New(io.Discard, "", 0),
 	}

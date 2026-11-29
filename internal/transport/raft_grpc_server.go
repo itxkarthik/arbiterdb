@@ -53,7 +53,7 @@ func (s *RaftGRPCServer) InstallSnapshot(ctx context.Context, req *api.InstallSn
 		return nil, status.Error(codes.FailedPrecondition, "Raft is not configured")
 	}
 
-	response, err := s.node.HandleInstallSnapshot(raft.InstallSnapshotRequest{
+	response, err := s.node.HandleInstallSnapshot(ctx, raft.InstallSnapshotRequest{
 		Term:               req.GetTerm(),
 		LeaderID:           req.GetLeaderId(),
 		LastIncludedIndex:  req.GetLastIncludedIndex(),
