@@ -128,7 +128,10 @@ func (n *Node) HandleInstallSnapshot(ctx context.Context, req InstallSnapshotReq
 
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if n.currentTerm > requestTerm || req.LastIncludedIndex <= n.lastIncludedIndex {
+	// The state machine now reflects the snapshot, so Raft's metadata must
+	// follow even if the term moved on meanwhile: a snapshot is committed state
+	// and stays valid across terms. Only the role change depends on the term.
+	if req.LastIncludedIndex <= n.lastIncludedIndex {
 		return InstallSnapshotResponse{Term: n.currentTerm}, nil
 	}
 
@@ -150,7 +153,7 @@ func (n *Node) HandleInstallSnapshot(ctx context.Context, req InstallSnapshotReq
 		}
 	}
 	if progressStorage, ok := n.storage.(appliedIndexStorage); ok {
-		if err := progressStorage.SaveAppliedIndex(req.LastIncludedIndex); err != nil {
+		if err := progressStorage.SaveAppliedIndex(max(n.lastApplied, req.LastIncludedIndex)); err != nil {
 			return InstallSnapshotResponse{Term: n.currentTerm}, fmt.Errorf("persist installed snapshot applied index: %w", err)
 		}
 	}
@@ -167,12 +170,14 @@ func (n *Node) HandleInstallSnapshot(ctx context.Context, req InstallSnapshotReq
 	if err := n.recomputeVoterConfigurationLocked(); err != nil {
 		return InstallSnapshotResponse{Term: n.currentTerm}, fmt.Errorf("recompute voter configuration after snapshot: %w", err)
 	}
-	n.state = StateFollower
-	n.leaderID = req.LeaderID
+	if n.currentTerm == requestTerm {
+		n.state = StateFollower
+		n.leaderID = req.LeaderID
+		n.resetElectionTimer()
+	}
 	n.metrics.snapshotsInstalled.Add(1)
 	n.metrics.snapshotBytesInstalled.Add(uint64(len(data)))
 	n.logEventLocked("snapshot_installed", "leader=%s last_included_index=%d last_included_term=%d bytes=%d", req.LeaderID, req.LastIncludedIndex, req.LastIncludedTerm, len(data))
-	n.resetElectionTimer()
 	n.notifyProgressLocked()
 	return InstallSnapshotResponse{Term: n.currentTerm}, nil
 }

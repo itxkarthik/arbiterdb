@@ -45,7 +45,7 @@ func (n *Node) replicateToPeer(ctx context.Context, peer string) {
 			return
 		}
 		if snapshotReq, snapshotTransport, term, ok := n.buildInstallSnapshotRequest(peer); ok {
-			rpcCtx, cancel := context.WithTimeout(ctx, heartbeatRPCTimeout)
+			rpcCtx, cancel := context.WithTimeout(ctx, snapshotRPCTimeout)
 			response, err := snapshotTransport.InstallSnapshot(rpcCtx, peerAddress, snapshotReq)
 			cancel()
 			if err != nil {

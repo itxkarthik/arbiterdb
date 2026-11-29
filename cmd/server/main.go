@@ -198,7 +198,9 @@ func runStateMachine(ctx context.Context, machine *statemachine.KVStateMachine, 
 		case msg := <-applyCh:
 			err := machine.ApplyAt(msg.Index, msg.Term, msg.Command)
 			if err == nil {
-				appliedIndex = msg.Index
+				// An entry already covered by an installed snapshot is skipped by
+				// ApplyAt and must not move the worker's index backwards.
+				appliedIndex = max(appliedIndex, msg.Index)
 			}
 			select {
 			case <-ctx.Done():
@@ -219,7 +221,7 @@ func runStateMachine(ctx context.Context, machine *statemachine.KVStateMachine, 
 			case request.Result <- raft.SnapshotResult{Data: data, Err: err}:
 			}
 		case request := <-snapshotApplies:
-			err := machine.InstallSnapshot(request.Data)
+			err := machine.InstallSnapshot(request.LastIncludedIndex, request.Data)
 			if err == nil {
 				appliedIndex = request.LastIncludedIndex
 			}

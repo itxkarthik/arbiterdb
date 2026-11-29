@@ -8,6 +8,9 @@ import (
 const (
 	heartbeatInterval   = 50 * time.Millisecond
 	heartbeatRPCTimeout = 40 * time.Millisecond
+	// snapshotRPCTimeout covers transfer, fsync, decode and WAL reset on the
+	// follower; the heartbeat timeout is far too short for a real snapshot.
+	snapshotRPCTimeout = 10 * time.Second
 )
 
 func (n *Node) runHeartbeatLoop(ctx context.Context) {

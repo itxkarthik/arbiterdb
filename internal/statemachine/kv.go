@@ -35,6 +35,9 @@ type KVStateMachine struct {
 	store           *kv.Store
 	wal             *wal.WAL
 	appliedRequests map[string]struct{}
+	// appliedIndex is the highest Raft index reflected in store. Commands at or
+	// below it are already covered by an installed snapshot or WAL replay.
+	appliedIndex uint64
 }
 
 func NewKVStateMachine(store *kv.Store, walLog *wal.WAL) *KVStateMachine {
@@ -60,8 +63,12 @@ func (s *KVStateMachine) ApplyAt(index uint64, term uint64, command raft.Command
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	if index != 0 && index <= s.appliedIndex {
+		return nil
+	}
 	if command.RequestID != "" {
 		if _, exists := s.appliedRequests[command.RequestID]; exists {
+			s.advanceAppliedIndexLocked(index)
 			return nil
 		}
 	}
@@ -81,7 +88,19 @@ func (s *KVStateMachine) ApplyAt(index uint64, term uint64, command raft.Command
 	if command.RequestID != "" {
 		s.appliedRequests[command.RequestID] = struct{}{}
 	}
+	s.advanceAppliedIndexLocked(index)
 	return nil
+}
+
+func (s *KVStateMachine) advanceAppliedIndexLocked(index uint64) {
+	s.appliedIndex = max(s.appliedIndex, index)
+}
+
+// AppliedIndex returns the highest Raft index reflected in the store.
+func (s *KVStateMachine) AppliedIndex() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.appliedIndex
 }
 
 func (s *KVStateMachine) applyWithoutWAL(command raft.Command) error {
@@ -135,9 +154,11 @@ func (s *KVStateMachine) RestoreSnapshot(data []byte) error {
 }
 
 // InstallSnapshot replaces the state-machine recovery base received from a
-// Raft leader. Unlike local startup restore, it resets the old WAL because
-// records after the installed boundary may belong to a conflicting suffix.
-func (s *KVStateMachine) InstallSnapshot(data []byte) error {
+// Raft leader at index, its last included Raft index. Unlike local startup
+// restore, it resets the old WAL because the snapshot becomes the new base.
+// Later ApplyAt calls at or below index are ignored. A snapshot older than
+// what is already applied is skipped so committed writes are not rolled back.
+func (s *KVStateMachine) InstallSnapshot(index uint64, data []byte) error {
 	if err := s.validate(); err != nil {
 		return err
 	}
@@ -148,12 +169,18 @@ func (s *KVStateMachine) InstallSnapshot(data []byte) error {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if index <= s.appliedIndex {
+		// Entries applied while the install was in flight already reach past
+		// the snapshot; restoring it would roll committed writes back.
+		return nil
+	}
 	if err := s.restoreSnapshotLocked(state); err != nil {
 		return err
 	}
 	if err := s.wal.Reset(); err != nil {
 		return fmt.Errorf("reset state-machine WAL after snapshot installation: %w", err)
 	}
+	s.appliedIndex = index
 	return nil
 }
 
@@ -191,6 +218,7 @@ func (s *KVStateMachine) RecoverAfter(lastIncludedIndex uint64) error {
 	if err != nil {
 		return fmt.Errorf("replay state-machine WAL: %w", err)
 	}
+	s.advanceAppliedIndexLocked(lastIncludedIndex)
 	for index, record := range records {
 		walRecord, command, err := decodeWALRecord(record)
 		if err != nil {
@@ -202,6 +230,7 @@ func (s *KVStateMachine) RecoverAfter(lastIncludedIndex uint64) error {
 		if walRecord.Index > 0 && walRecord.Index <= lastIncludedIndex {
 			continue
 		}
+		s.advanceAppliedIndexLocked(walRecord.Index)
 		if command.RequestID != "" {
 			if _, exists := s.appliedRequests[command.RequestID]; exists {
 				continue

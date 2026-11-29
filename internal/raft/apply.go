@@ -63,6 +63,12 @@ func (n *Node) runApplyLoop(ctx context.Context) error {
 		}
 
 		n.mu.Lock()
+		if entry.Index <= n.lastApplied {
+			// A snapshot install advanced lastApplied while this entry was in
+			// flight; the state machine ignored it by index.
+			n.mu.Unlock()
+			continue
+		}
 		if n.lastApplied+1 != entry.Index {
 			err := fmt.Errorf("invalid apply order: last applied %d, entry index %d", n.lastApplied, entry.Index)
 			n.mu.Unlock()
