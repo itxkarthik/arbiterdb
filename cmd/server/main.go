@@ -141,7 +141,12 @@ func run(cfg config.NodeConfig) error {
 	api.RegisterKVServiceServer(server, transport.NewGRPCServer(store, node))
 	api.RegisterRaftServiceServer(server, transport.NewRaftGRPCServer(node))
 	api.RegisterAdminServiceServer(server, transport.NewAdminGRPCServer(node))
-	go node.Run(ctx)
+	runErr := make(chan error, 1)
+	go func() {
+		err := node.Run(ctx)
+		cancel() // a failed node also stops the servers (fail-stop)
+		runErr <- err
+	}()
 	if metricsServer != nil {
 		go func() {
 			if err := metricsServer.Serve(metricsListener); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -151,7 +156,16 @@ func run(cfg config.NodeConfig) error {
 	}
 	go func() {
 		<-ctx.Done()
-		server.GracefulStop()
+		stopped := make(chan struct{})
+		go func() {
+			server.GracefulStop()
+			close(stopped)
+		}()
+		select {
+		case <-stopped:
+		case <-time.After(shutdownTimeout):
+			server.Stop() // close RPCs that did not finish in time
+		}
 		if metricsServer != nil {
 			shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer shutdownCancel()
@@ -161,10 +175,20 @@ func run(cfg config.NodeConfig) error {
 
 	log.Printf("node=%s address=%s metrics_address=%s event=started", cfg.NodeID, cfg.Address, cfg.MetricsAddress)
 	if err := server.Serve(listener); err != nil && ctx.Err() == nil {
+		cancel()
+		<-runErr
 		return fmt.Errorf("serve: %w", err)
+	}
+	// Wait for Raft to stop writing before the deferred closes run.
+	if err := <-runErr; err != nil {
+		return fmt.Errorf("raft node stopped: %w", err)
 	}
 	return nil
 }
+
+// shutdownTimeout bounds GracefulStop so a stuck RPC cannot keep the process
+// alive until the supervisor sends SIGKILL.
+const shutdownTimeout = 5 * time.Second
 
 func runStateMachine(ctx context.Context, machine *statemachine.KVStateMachine, applyCh <-chan raft.ApplyMsg, appliedCh chan<- raft.AppliedMsg, snapshotRequests <-chan raft.SnapshotRequest, snapshotApplies <-chan raft.SnapshotApplyMsg, appliedIndex uint64) {
 	for {

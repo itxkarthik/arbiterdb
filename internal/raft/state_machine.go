@@ -13,10 +13,12 @@ func (n *Node) LastApplyError() error {
 	return n.applyErr
 }
 
-func (n *Node) recordApplyError(err error) {
+// recordApplyError publishes err to waiting proposals and returns it.
+func (n *Node) recordApplyError(err error) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 
 	n.applyErr = err
 	n.notifyProgressLocked()
+	return err
 }

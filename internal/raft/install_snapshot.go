@@ -1,6 +1,7 @@
 package raft
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/itxkarthik/arbiterdb/internal/snapshot"
@@ -16,7 +17,10 @@ type SnapshotApplyMsg struct {
 	Result            chan error
 }
 
-func (n *Node) HandleInstallSnapshot(req InstallSnapshotRequest) (InstallSnapshotResponse, error) {
+// HandleInstallSnapshot replaces this node's state with a leader's snapshot.
+// ctx bounds only the hand-off to the state-machine worker; once the worker
+// has the snapshot, the handler waits for its result unless the node stops.
+func (n *Node) HandleInstallSnapshot(ctx context.Context, req InstallSnapshotRequest) (InstallSnapshotResponse, error) {
 	n.snapshotGate.Lock()
 	defer n.snapshotGate.Unlock()
 
@@ -101,14 +105,25 @@ func (n *Node) HandleInstallSnapshot(req InstallSnapshotRequest) (InstallSnapsho
 	}
 
 	result := make(chan error, 1)
-	applyCh <- SnapshotApplyMsg{
+	select {
+	case applyCh <- SnapshotApplyMsg{
 		LastIncludedIndex: req.LastIncludedIndex,
 		LastIncludedTerm:  req.LastIncludedTerm,
 		Data:              append([]byte(nil), data...),
 		Result:            result,
+	}:
+	case <-ctx.Done():
+		return InstallSnapshotResponse{Term: n.CurrentTerm()}, ctx.Err()
+	case <-n.done:
+		return InstallSnapshotResponse{Term: n.CurrentTerm()}, ErrNodeStopped
 	}
-	if err := <-result; err != nil {
-		return InstallSnapshotResponse{Term: n.CurrentTerm()}, fmt.Errorf("restore installed snapshot: %w", err)
+	select {
+	case err := <-result:
+		if err != nil {
+			return InstallSnapshotResponse{Term: n.CurrentTerm()}, fmt.Errorf("restore installed snapshot: %w", err)
+		}
+	case <-n.done:
+		return InstallSnapshotResponse{Term: n.CurrentTerm()}, ErrNodeStopped
 	}
 
 	n.mu.Lock()

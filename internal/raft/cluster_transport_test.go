@@ -155,7 +155,7 @@ func (c *testCluster) InstallSnapshot(ctx context.Context, peer string, request 
 	if err != nil {
 		return InstallSnapshotResponse{}, err
 	}
-	return target.HandleInstallSnapshot(request)
+	return target.HandleInstallSnapshot(ctx, request)
 }
 
 func (c *testCluster) route(sourceID string, targetID string) (*Node, error) {

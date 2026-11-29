@@ -16,7 +16,7 @@ func TestInstallSnapshotRejectsStaleTerm(t *testing.T) {
 	node.log = []LogEntry{{Index: 1, Term: 4, Command: Command{Type: CommandPut, Key: "old", Value: "value"}}}
 	node.mu.Unlock()
 
-	response, err := node.HandleInstallSnapshot(InstallSnapshotRequest{
+	response, err := node.HandleInstallSnapshot(t.Context(), InstallSnapshotRequest{
 		Term:              3,
 		LeaderID:          "node1",
 		LastIncludedIndex: 1,
@@ -59,7 +59,7 @@ func TestInstallSnapshotRestoresAndRetainsMatchingSuffix(t *testing.T) {
 		message.Result <- nil
 	}()
 
-	response, err := node.HandleInstallSnapshot(InstallSnapshotRequest{
+	response, err := node.HandleInstallSnapshot(t.Context(), InstallSnapshotRequest{
 		Term:              2,
 		LeaderID:          "node1",
 		LastIncludedIndex: 2,
@@ -132,7 +132,7 @@ func TestInstallSnapshotRestoresVoterConfiguration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := node.HandleInstallSnapshot(InstallSnapshotRequest{
+	if _, err := node.HandleInstallSnapshot(t.Context(), InstallSnapshotRequest{
 		Term: 1, LeaderID: "node1", LastIncludedIndex: 3, LastIncludedTerm: 1,
 		Data: []byte("state"), LearnerRecords: learnerRecords, VoterConfiguration: configurationData,
 	}); err != nil {
@@ -175,7 +175,7 @@ func TestInstallSnapshotDiscardsConflictingSuffix(t *testing.T) {
 		message.Result <- nil
 	}()
 
-	_, err = node.HandleInstallSnapshot(InstallSnapshotRequest{Term: 1, LeaderID: "node1", LastIncludedIndex: 2, LastIncludedTerm: 1, Data: []byte("state")})
+	_, err = node.HandleInstallSnapshot(t.Context(), InstallSnapshotRequest{Term: 1, LeaderID: "node1", LastIncludedIndex: 2, LastIncludedTerm: 1, Data: []byte("state")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,7 +214,7 @@ func TestInstallSnapshotHigherTermStepsDownAndRestores(t *testing.T) {
 		message.Result <- nil
 	}()
 
-	response, err := node.HandleInstallSnapshot(InstallSnapshotRequest{
+	response, err := node.HandleInstallSnapshot(t.Context(), InstallSnapshotRequest{
 		Term:              2,
 		LeaderID:          "node1",
 		LastIncludedIndex: 4,
