@@ -3,6 +3,7 @@
 package wal
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -98,7 +99,29 @@ func (w *WAL) Replay() ([]string, error) {
 		return nil, fmt.Errorf("failed to read WAL file: %w", err)
 	}
 
+	// Append fsyncs a whole "record\n" before acknowledging, so a final line
+	// without '\n' was never acknowledged. Truncate it so the next append does
+	// not land after the garbage.
+	if end := bytes.LastIndexByte(data, '\n'); end != len(data)-1 {
+		data = data[:end+1]
+		if err := truncateAndSync(w.filename, int64(len(data))); err != nil {
+			return nil, fmt.Errorf("truncate torn WAL tail: %w", err)
+		}
+	}
+
 	return recordSeparator(data), nil
+}
+
+func truncateAndSync(path string, size int64) error {
+	file, err := os.OpenFile(path, os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	if err := file.Truncate(size); err != nil {
+		return err
+	}
+	return file.Sync()
 }
 
 func recordSeparator(data []byte) []string {

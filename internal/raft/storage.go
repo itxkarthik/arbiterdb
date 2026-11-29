@@ -356,6 +356,20 @@ func (s *FileStorage) LoadLog() ([]LogEntry, error) {
 		return entries, nil
 	}
 
+	// A crash can interrupt AppendLog mid-write. Complete records end in '\n'
+	// and are fsynced before acknowledgement, so a final line without one was
+	// never acknowledged. Truncate it on disk so later appends stay contiguous.
+	if end := bytes.LastIndexByte(data, '\n'); end != len(data)-1 {
+		data = data[:end+1]
+		if err := writeFileAtomic(s.logPath, data); err != nil {
+			return nil, fmt.Errorf("truncate torn Raft log tail: %w", err)
+		}
+		trimmed = bytes.TrimSpace(data)
+		if len(trimmed) == 0 {
+			return []LogEntry{}, nil
+		}
+	}
+
 	lines := bytes.Split(trimmed, []byte{'\n'})
 	entries := make([]LogEntry, 0, len(lines))
 	for _, line := range lines {
