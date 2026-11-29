@@ -100,7 +100,7 @@ type Node struct {
 	logger     *log.Logger
 
 	progressCh        chan struct{}
-	done              chan struct{} // closed when Run returns
+	done              chan struct{} // closed once Run starts stopping
 	applyCh           chan ApplyMsg
 	appliedCh         chan AppliedMsg
 	snapshotRequestCh chan SnapshotRequest

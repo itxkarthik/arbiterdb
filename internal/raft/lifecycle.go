@@ -17,7 +17,12 @@ var ErrNodeStopped = errors.New("raft node stopped")
 func (n *Node) Run(ctx context.Context) error {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
-	defer close(n.done)
+	// Close done as soon as stopping begins, not after the loops exit: a stalled
+	// InstallSnapshot holds snapshotGate while waiting on done, and the apply
+	// loop may be blocked on that gate, so waiting for the loops would deadlock.
+	stopped := sync.OnceFunc(func() { close(n.done) })
+	context.AfterFunc(ctx, stopped)
+	defer stopped()
 
 	n.mu.Lock()
 	n.runContext = ctx
