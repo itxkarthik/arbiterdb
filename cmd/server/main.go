@@ -223,7 +223,8 @@ func runStateMachine(ctx context.Context, machine *statemachine.KVStateMachine, 
 		case request := <-snapshotApplies:
 			err := machine.InstallSnapshot(request.LastIncludedIndex, request.Data)
 			if err == nil {
-				appliedIndex = request.LastIncludedIndex
+				// A skipped (older) install must not move the index backwards.
+				appliedIndex = machine.AppliedIndex()
 			}
 			select {
 			case <-ctx.Done():
