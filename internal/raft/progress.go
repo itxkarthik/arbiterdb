@@ -28,12 +28,12 @@ func (n *Node) waitForEntryApplied(ctx context.Context, index uint64, proposalTe
 			return fmt.Errorf("entry %d could not be applied: %w", index, err)
 		}
 		if n.state != StateLeader || n.currentTerm != proposalTerm {
-			leaderID := n.leaderID
+			// The entry may still commit under the next leader. Returning the
+			// typed error lets the transport send leader-hint headers so the
+			// client retries there with the same request ID (deduplicated).
+			err := &NotLeaderError{LeaderID: n.leaderID, LeaderAddress: n.leaderAddressLocked()}
 			n.mu.RUnlock()
-			if leaderID != "" {
-				return fmt.Errorf("%w: current leader is not %s", ErrNotLeader, leaderID)
-			}
-			return ErrNotLeader
+			return err
 		}
 		progressCh := n.progressCh
 
