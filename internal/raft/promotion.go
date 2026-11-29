@@ -197,3 +197,48 @@ func containsVoter(voters []string, id string) bool {
 	}
 	return false
 }
+
+// resumeJointConfiguration finalizes a joint configuration inherited by a new
+// leader. Without it the cluster stays on the stricter joint quorum until an
+// operator happens to retry promote-learner against the new leader.
+func (n *Node) resumeJointConfiguration(ctx context.Context, term uint64) {
+	ctx, cancel := context.WithTimeout(ctx, promotionTimeout)
+	defer cancel()
+	select {
+	case n.membershipGate <- struct{}{}:
+		defer func() { <-n.membershipGate }()
+	case <-ctx.Done():
+		return
+	}
+
+	n.mu.RLock()
+	if n.state != StateLeader || n.currentTerm != term || !n.voterConfiguration.Joint || n.hasPendingFinalizeLocked() {
+		n.mu.RUnlock()
+		return
+	}
+	newVoters := append([]string(nil), n.voterConfiguration.NewVoters...)
+	n.mu.RUnlock()
+
+	command, err := configurationCommand(CommandFinalizeConfiguration, VoterConfiguration{OldVoters: newVoters})
+	if err == nil {
+		_, err = n.Propose(ctx, command)
+	}
+	n.mu.Lock()
+	if err != nil {
+		n.logEventLocked("joint_configuration_resume_failed", "error=%q", err)
+	} else {
+		n.logEventLocked("joint_configuration_resumed", "voters=%v", newVoters)
+	}
+	n.mu.Unlock()
+}
+
+// hasPendingFinalizeLocked reports whether the log already holds the final
+// entry for the active joint configuration.
+func (n *Node) hasPendingFinalizeLocked() bool {
+	for _, entry := range n.log {
+		if entry.Index > n.voterConfiguration.Index && entry.Command.Type == CommandFinalizeConfiguration {
+			return true
+		}
+	}
+	return false
+}

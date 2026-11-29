@@ -196,6 +196,7 @@ func (n *Node) runElection(ctx context.Context) {
 		if n.becomeLeaderForTermLocked() == nil {
 			n.mu.Unlock()
 			go n.replicateToAll(ctx)
+			go n.resumeJointConfiguration(ctx, term)
 			return
 		}
 		n.mu.Unlock()
@@ -262,6 +263,7 @@ func (n *Node) runElection(ctx context.Context) {
 	}
 	if wonElection {
 		go n.replicateToAll(ctx)
+		go n.resumeJointConfiguration(ctx, term)
 	}
 }
 
