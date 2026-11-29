@@ -114,3 +114,55 @@ func TestHandleInstallSnapshotHonoursContextBeforeHandOff(t *testing.T) {
 		t.Fatalf("HandleInstallSnapshot() = %v, want context.DeadlineExceeded", err)
 	}
 }
+
+// An install waiting on its result holds snapshotGate. If the apply loop then
+// blocks on that gate to take a snapshot, shutdown must still finish
+// (deadlock reported on PR #32).
+func TestShutdownWithInstallHoldingSnapshotGate(t *testing.T) {
+	node := newTestNode(t, "node2", nil)
+	store, err := snapshot.NewFileStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	node.SetSnapshotStore(store)
+	node.SetSnapshotThreshold(1)
+	node.SetSnapshotRequestChannel(make(chan SnapshotRequest))
+	installs := make(chan SnapshotApplyMsg)
+	node.SetSnapshotApplyChannel(installs)
+	node.mu.Lock()
+	node.log = []LogEntry{{Index: 1, Term: 1, Command: Command{Type: CommandNoop}}}
+	node.commitIndex = 1
+	node.mu.Unlock()
+
+	received := make(chan struct{})
+	go func() { // worker takes the install and never answers
+		<-installs
+		close(received)
+	}()
+	handlerDone := make(chan struct{})
+	go func() {
+		_, _ = node.HandleInstallSnapshot(context.Background(), InstallSnapshotRequest{
+			Term: 1, LeaderID: "node1", LastIncludedIndex: 3, LastIncludedTerm: 1, Data: []byte("state"),
+		})
+		close(handlerDone)
+	}()
+	<-received // the handler now holds snapshotGate
+
+	ctx, cancel := context.WithCancel(context.Background())
+	runDone := make(chan struct{})
+	go func() {
+		_ = node.Run(ctx)
+		close(runDone)
+	}()
+	msg := <-node.applyCh // apply loop then blocks on snapshotGate
+	node.appliedCh <- AppliedMsg{Index: msg.Index, Term: msg.Term}
+	time.Sleep(20 * time.Millisecond)
+	cancel()
+
+	select {
+	case <-runDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Run deadlocked: apply loop waits on snapshotGate held by a stalled install")
+	}
+	<-handlerDone
+}
