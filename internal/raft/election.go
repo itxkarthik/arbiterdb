@@ -255,15 +255,15 @@ func (n *Node) runElection(ctx context.Context) {
 				if configuration.HasQuorum(acknowledged) {
 					if err := n.becomeLeaderForTermLocked(); err == nil {
 						wonElection = true
+						// Start now: a slow peer can make the loop exit on its
+						// timeout without reaching any code after it.
+						go n.replicateToAll(ctx)
+						go n.resumeJointConfiguration(ctx, term)
 					}
 				}
 			}
 			n.mu.Unlock()
 		}
-	}
-	if wonElection {
-		go n.replicateToAll(ctx)
-		go n.resumeJointConfiguration(ctx, term)
 	}
 }
 

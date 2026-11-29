@@ -56,3 +56,51 @@ func TestNewLeaderFinalizesInheritedJointConfiguration(t *testing.T) {
 		t.Fatalf("log holds %d finalize entries, want exactly 1", finals)
 	}
 }
+
+// slowVoterTransport grants every vote except node3's, which never answers.
+type slowVoterTransport struct{ *promotionTransport }
+
+func (slowVoterTransport) RequestVote(ctx context.Context, peer string, request RequestVoteRequest) (RequestVoteResponse, error) {
+	if peer == "node3" {
+		<-ctx.Done()
+		return RequestVoteResponse{}, ctx.Err()
+	}
+	return RequestVoteResponse{Term: request.Term, VoteGranted: true}, nil
+}
+
+// Winning before a slow peer answers ends runElection on its vote timeout;
+// the inherited joint configuration must still be finalized (PR #32 review).
+func TestLeaderFinalizesJointConfigurationWhenAVoterIsSlow(t *testing.T) {
+	node := newTestNodeWithRaftTransport(t, "node1", []string{"node2", "node3"}, slowVoterTransport{&promotionTransport{}})
+	joint, err := configurationCommand(CommandBeginJointConfiguration, VoterConfiguration{
+		OldVoters: []string{"node1", "node2", "node3"},
+		NewVoters: []string{"node1", "node2"},
+		Joint:     true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	node.mu.Lock()
+	node.currentTerm = 1
+	entry, err := node.appendEntryLocked(joint)
+	if err == nil {
+		err = node.applyVoterConfigurationLocked(entry)
+	}
+	node.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	startTestApplication(t, node, noopStateMachine{})
+
+	node.runElection(t.Context())
+	if node.State() != StateLeader {
+		t.Fatalf("state = %s, want leader", node.State())
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for node.Membership().Configuration.Joint && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if config := node.Membership().Configuration; config.Joint || !sameVoterSet(config.OldVoters, []string{"node1", "node2"}) {
+		t.Fatalf("joint configuration not finalized after slow-voter election: %+v", config)
+	}
+}
