@@ -48,10 +48,10 @@ func TestInstallSnapshotResetsSupersededWAL(t *testing.T) {
 
 	store := kv.NewStore()
 	machine := NewKVStateMachine(store, wal.NewWAL(path))
-	if err := machine.ApplyAt(6, 2, raft.Command{Type: raft.CommandPut, Key: "conflicting", Value: "old"}); err != nil {
+	if err := machine.ApplyAt(4, 2, raft.Command{Type: raft.CommandPut, Key: "conflicting", Value: "old"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := machine.InstallSnapshot(data); err != nil {
+	if err := machine.InstallSnapshot(5, data); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := store.Get("conflicting"); ok {
