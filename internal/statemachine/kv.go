@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
@@ -25,16 +26,29 @@ type WALRecord struct {
 	Command raft.Command `json:"command"`
 }
 
+// requestDedupWindow is how many log entries a request ID stays deduplicated.
+// It is measured in Raft index, not wall time, so every replica decides alike.
+var requestDedupWindow uint64 = 100_000
+
+type requestRecord struct {
+	ID    string `json:"id"`
+	Index uint64 `json:"index"`
+}
+
 type snapshotState struct {
-	Data            []byte   `json:"data"`
-	AppliedRequests []string `json:"applied_requests"`
+	Data     []byte          `json:"data"`
+	Requests []requestRecord `json:"requests,omitempty"`
+	// AppliedRequests is the pre-window format, read only; its IDs are treated
+	// as applied at the snapshot index.
+	AppliedRequests []string `json:"applied_requests,omitempty"`
 }
 
 type KVStateMachine struct {
 	mu              sync.Mutex
 	store           *kv.Store
 	wal             *wal.WAL
-	appliedRequests map[string]struct{}
+	appliedRequests map[string]uint64 // request ID -> index it was applied at
+	nextPrune       uint64
 	// appliedIndex is the highest Raft index reflected in store. Commands at or
 	// below it are already covered by an installed snapshot or WAL replay.
 	appliedIndex uint64
@@ -44,7 +58,7 @@ func NewKVStateMachine(store *kv.Store, walLog *wal.WAL) *KVStateMachine {
 	return &KVStateMachine{
 		store:           store,
 		wal:             walLog,
-		appliedRequests: make(map[string]struct{}),
+		appliedRequests: make(map[string]uint64),
 	}
 }
 
@@ -66,11 +80,13 @@ func (s *KVStateMachine) ApplyAt(index uint64, term uint64, command raft.Command
 	if index != 0 && index <= s.appliedIndex {
 		return nil
 	}
-	if command.RequestID != "" {
-		if _, exists := s.appliedRequests[command.RequestID]; exists {
-			s.advanceAppliedIndexLocked(index)
-			return nil
-		}
+	at := index
+	if at == 0 {
+		at = s.appliedIndex
+	}
+	if s.isDuplicateLocked(command.RequestID, at) {
+		s.advanceAppliedIndexLocked(index)
+		return nil
 	}
 
 	record, err := json.Marshal(WALRecord{Index: index, Term: term, Command: command})
@@ -85,11 +101,33 @@ func (s *KVStateMachine) ApplyAt(index uint64, term uint64, command raft.Command
 	if err := s.applyWithoutWAL(command); err != nil {
 		return err
 	}
-	if command.RequestID != "" {
-		s.appliedRequests[command.RequestID] = struct{}{}
-	}
+	s.recordRequestLocked(command.RequestID, at)
 	s.advanceAppliedIndexLocked(index)
 	return nil
+}
+
+// isDuplicateLocked reports whether id was applied within the window before at.
+// Expired IDs count as new whether or not they were pruned yet, so pruning
+// timing never changes a decision.
+func (s *KVStateMachine) isDuplicateLocked(id string, at uint64) bool {
+	applied, ok := s.appliedRequests[id]
+	return id != "" && ok && at <= applied+requestDedupWindow
+}
+
+func (s *KVStateMachine) recordRequestLocked(id string, at uint64) {
+	if id == "" {
+		return
+	}
+	s.appliedRequests[id] = at
+	if at < s.nextPrune {
+		return
+	}
+	s.nextPrune = at + max(requestDedupWindow/10, 1)
+	for requestID, applied := range s.appliedRequests {
+		if applied+requestDedupWindow < at {
+			delete(s.appliedRequests, requestID)
+		}
+	}
 }
 
 func (s *KVStateMachine) advanceAppliedIndexLocked(index uint64) {
@@ -132,11 +170,15 @@ func (s *KVStateMachine) Snapshot() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	requestIDs := make([]string, 0, len(s.appliedRequests))
-	for requestID := range s.appliedRequests {
-		requestIDs = append(requestIDs, requestID)
+	// Sorted and filtered by index so replicas produce identical snapshots.
+	requests := make([]requestRecord, 0, len(s.appliedRequests))
+	for requestID, applied := range s.appliedRequests {
+		if s.appliedIndex <= applied+requestDedupWindow {
+			requests = append(requests, requestRecord{ID: requestID, Index: applied})
+		}
 	}
-	return json.Marshal(snapshotState{Data: data, AppliedRequests: requestIDs})
+	slices.SortFunc(requests, func(a, b requestRecord) int { return strings.Compare(a.ID, b.ID) })
+	return json.Marshal(snapshotState{Data: data, Requests: requests})
 }
 
 func (s *KVStateMachine) RestoreSnapshot(data []byte) error {
@@ -150,7 +192,7 @@ func (s *KVStateMachine) RestoreSnapshot(data []byte) error {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.restoreSnapshotLocked(state)
+	return s.restoreSnapshotLocked(state, 0) // RecoverAfter sets legacy IDs' index
 }
 
 // InstallSnapshot replaces the state-machine recovery base received from a
@@ -174,7 +216,7 @@ func (s *KVStateMachine) InstallSnapshot(index uint64, data []byte) error {
 		// the snapshot; restoring it would roll committed writes back.
 		return nil
 	}
-	if err := s.restoreSnapshotLocked(state); err != nil {
+	if err := s.restoreSnapshotLocked(state, index); err != nil {
 		return err
 	}
 	if err := s.wal.Reset(); err != nil {
@@ -192,14 +234,19 @@ func decodeSnapshotState(data []byte) (snapshotState, error) {
 	return state, nil
 }
 
-func (s *KVStateMachine) restoreSnapshotLocked(state snapshotState) error {
+// restoreSnapshotLocked loads state; legacy request IDs are recorded at index.
+func (s *KVStateMachine) restoreSnapshotLocked(state snapshotState, index uint64) error {
 	if err := s.store.RestoreSnapshot(state.Data); err != nil {
 		return err
 	}
-	s.appliedRequests = make(map[string]struct{}, len(state.AppliedRequests))
+	s.appliedRequests = make(map[string]uint64, len(state.Requests)+len(state.AppliedRequests))
 	for _, requestID := range state.AppliedRequests {
-		s.appliedRequests[requestID] = struct{}{}
+		s.appliedRequests[requestID] = index
 	}
+	for _, request := range state.Requests {
+		s.appliedRequests[request.ID] = request.Index
+	}
+	s.nextPrune = 0
 	return nil
 }
 
@@ -219,6 +266,11 @@ func (s *KVStateMachine) RecoverAfter(lastIncludedIndex uint64) error {
 		return fmt.Errorf("replay state-machine WAL: %w", err)
 	}
 	s.advanceAppliedIndexLocked(lastIncludedIndex)
+	for requestID, applied := range s.appliedRequests {
+		if applied == 0 { // legacy snapshot ID restored by RestoreSnapshot
+			s.appliedRequests[requestID] = lastIncludedIndex
+		}
+	}
 	for index, record := range records {
 		walRecord, command, err := decodeWALRecord(record)
 		if err != nil {
@@ -231,17 +283,14 @@ func (s *KVStateMachine) RecoverAfter(lastIncludedIndex uint64) error {
 			continue
 		}
 		s.advanceAppliedIndexLocked(walRecord.Index)
-		if command.RequestID != "" {
-			if _, exists := s.appliedRequests[command.RequestID]; exists {
-				continue
-			}
+		at := max(walRecord.Index, s.appliedIndex)
+		if s.isDuplicateLocked(command.RequestID, at) {
+			continue
 		}
 		if err := s.applyWithoutWAL(command); err != nil {
 			return fmt.Errorf("apply WAL record %d: %w", index, err)
 		}
-		if command.RequestID != "" {
-			s.appliedRequests[command.RequestID] = struct{}{}
-		}
+		s.recordRequestLocked(command.RequestID, at)
 	}
 	return nil
 }
