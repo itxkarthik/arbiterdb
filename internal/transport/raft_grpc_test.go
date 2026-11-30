@@ -3,6 +3,7 @@ package transport
 import (
 	"context"
 	"net"
+	"strings"
 	"testing"
 	"time"
 
@@ -233,5 +234,35 @@ func TestRaftGRPCServerRejectsNilRequest(t *testing.T) {
 			codes.InvalidArgument,
 			status.Code(err),
 		)
+	}
+}
+
+// Raft RPCs larger than gRPC's 4 MiB default must get through (#10).
+func TestGRPCRaftTransportCarriesMessagesLargerThanDefaultLimit(t *testing.T) {
+	listener := bufconn.Listen(raftTestBufferSize)
+	follower := newTestRaftNode(t, "node2", []string{"node1", "node3"})
+	grpcServer := grpc.NewServer(grpc.MaxRecvMsgSize(MaxRaftMessageBytes))
+	api.RegisterRaftServiceServer(grpcServer, NewRaftGRPCServer(follower))
+	go func() { _ = grpcServer.Serve(listener) }()
+	t.Cleanup(grpcServer.Stop)
+
+	raftTransport := NewGRPCRaftTransport(
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return listener.DialContext(ctx) }),
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+	)
+	t.Cleanup(func() { _ = raftTransport.Close() })
+
+	big := strings.Repeat("v", 6<<20)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	response, err := raftTransport.AppendEntries(ctx, "passthrough:///node2", raft.AppendEntriesRequest{
+		Term: 1, LeaderID: "node1",
+		Entries: []raft.LogEntry{{Index: 1, Term: 1, Command: raft.Command{Type: raft.CommandPut, Key: "k", Value: big}}},
+	})
+	if err != nil {
+		t.Fatalf("6 MiB AppendEntries failed: %v", err)
+	}
+	if !response.Success {
+		t.Fatalf("follower rejected the entry: %+v", response)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
@@ -12,6 +13,12 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 )
+
+// MaxRaftMessageBytes bounds Raft RPCs on both client and server; gRPC's 4 MiB
+// default rejects large snapshots and catch-up batches.
+// shortcut: whole snapshots still travel in one message; replace with chunked
+// transfer (#20) once snapshots can exceed this.
+const MaxRaftMessageBytes = 64 << 20
 
 type GRPCRaftTransport struct {
 	mu sync.Mutex
@@ -29,11 +36,15 @@ func NewGRPCRaftTransport(options ...grpc.DialOption) *GRPCRaftTransport {
 			grpc.WithTransportCredentials(insecure.NewCredentials()),
 		}
 	}
+	options = append(slices.Clone(options), grpc.WithDefaultCallOptions(
+		grpc.MaxCallSendMsgSize(MaxRaftMessageBytes),
+		grpc.MaxCallRecvMsgSize(MaxRaftMessageBytes),
+	))
 
 	return &GRPCRaftTransport{
 		conns:       make(map[string]*grpc.ClientConn),
 		clients:     make(map[string]api.RaftServiceClient),
-		dialOptions: append([]grpc.DialOption(nil), options...),
+		dialOptions: options,
 	}
 }
 

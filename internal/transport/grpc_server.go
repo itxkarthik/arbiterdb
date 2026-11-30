@@ -41,6 +41,9 @@ func (s *GRPCServer) Put(ctx context.Context, req *api.PutRequest) (*api.PutResp
 	if err := validateKey(req.GetKey()); err != nil {
 		return nil, err
 	}
+	if len(req.GetValue()) > MaxValueBytes {
+		return nil, status.Errorf(codes.InvalidArgument, "value is %d bytes, limit is %d", len(req.GetValue()), MaxValueBytes)
+	}
 
 	if s.node == nil {
 		return nil, status.Error(
@@ -150,6 +153,10 @@ func (s *GRPCServer) Delete(ctx context.Context, req *api.DeleteRequest) (*api.D
 	}
 	return &api.DeleteResponse{Success: true}, nil
 }
+
+// MaxValueBytes keeps every log entry far below MaxRaftMessageBytes, so one
+// write can never produce an AppendEntries message followers must reject.
+const MaxValueBytes = 1 << 20
 
 func validateKey(key string) error {
 	if key == "" {
