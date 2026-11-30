@@ -13,7 +13,13 @@ type SnapshotRequest struct {
 	Index  uint64
 	Term   uint64
 	Result chan SnapshotResult
+	// Persisted receives nil once the snapshot is durably saved, or an error.
+	// It is buffered and always written, so the worker may wait on it and then
+	// drop the state it no longer needs (for example its WAL prefix).
+	Persisted chan error
 }
+
+var errSnapshotNotPersisted = errors.New("snapshot was not persisted")
 
 type SnapshotResult struct {
 	Data []byte
@@ -55,11 +61,14 @@ func (n *Node) CreateSnapshotFromStateMachine(index uint64) error {
 	}
 
 	resultCh := make(chan SnapshotResult, 1)
+	persisted := make(chan error, 1)
 	select {
-	case requestCh <- SnapshotRequest{Index: index, Term: entry.Term, Result: resultCh}:
+	case requestCh <- SnapshotRequest{Index: index, Term: entry.Term, Result: resultCh, Persisted: persisted}:
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+	saveErr := errSnapshotNotPersisted
+	defer func() { persisted <- saveErr }()
 	var result SnapshotResult
 	select {
 	case result = <-resultCh:
@@ -69,7 +78,8 @@ func (n *Node) CreateSnapshotFromStateMachine(index uint64) error {
 	if result.Err != nil {
 		return result.Err
 	}
-	return n.createSnapshot(index, result.Data)
+	saveErr = n.createSnapshot(index, result.Data)
+	return saveErr
 }
 
 // CreateSnapshot persists data representing state through index, then removes

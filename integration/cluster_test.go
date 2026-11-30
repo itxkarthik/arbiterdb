@@ -1,6 +1,7 @@
 package integration_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -468,5 +469,37 @@ func TestRealClusterInstallsSnapshotOnLaggingFollower(t *testing.T) {
 	cluster.waitApplied(lagging, 3)
 	if got := cluster.get("three"); got != "3" {
 		t.Fatalf("three = %q", got)
+	}
+}
+
+// Automatic snapshots must also bound the state-machine WAL on every node,
+// and a restart from snapshot + compacted WAL must keep the data (#13).
+func TestRealClusterCompactsStateMachineWAL(t *testing.T) {
+	cluster := newProcessCluster(t, 10)
+	cluster.startAll()
+	leader := cluster.waitForLeader("")
+	for i := range 60 {
+		cluster.put(fmt.Sprintf("key%02d", i), fmt.Sprint(i))
+	}
+
+	walRecords := func(id string) int {
+		data, err := os.ReadFile(filepath.Join(cluster.root, "data", id, "wal.log"))
+		if err != nil {
+			return -1
+		}
+		return bytes.Count(data, []byte{'\n'})
+	}
+	for _, id := range []string{"node1", "node2", "node3"} {
+		eventually(t, 8*time.Second, func() bool {
+			n := walRecords(id)
+			return n >= 0 && n <= 20
+		})
+	}
+
+	cluster.stop(leader)
+	cluster.start(leader)
+	cluster.waitForLeader("")
+	if got := cluster.get("key59"); got != "59" {
+		t.Fatalf("key59 after restart = %q", got)
 	}
 }
