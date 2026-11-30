@@ -63,3 +63,47 @@ func TestHistoricalLearnerRecordForPromotedVoter(t *testing.T) {
 		}
 	})
 }
+
+// A node bootstrapped after node4's promotion must accept the log entries that
+// performed it (learner record, joint and final configuration) through the
+// real AppendEntries and apply path, not only the learner record.
+func TestNodeBootstrappedAfterPromotionReplaysItsLog(t *testing.T) {
+	peers := []Peer{
+		{ID: "node1", Address: "127.0.0.1:8081", Role: MemberVoter},
+		{ID: "node2", Address: "127.0.0.1:8082", Role: MemberVoter},
+		{ID: "node3", Address: "127.0.0.1:8083", Role: MemberVoter},
+		{ID: "node4", Address: "127.0.0.1:8084", Role: MemberVoter},
+	}
+	node, err := NewNodeWithRaftTransportMembership("node5", MemberLearner, peers, &memoryStorage{}, nil, make(chan ApplyMsg, 8), make(chan AppliedMsg, 8))
+	if err != nil {
+		t.Fatal(err)
+	}
+	startTestApplication(t, node, &recordingStateMachine{})
+	oldVoters := []string{"node1", "node2", "node3"}
+	newVoters := []string{"node1", "node2", "node3", "node4"}
+	joint, err := configurationCommand(CommandBeginJointConfiguration, VoterConfiguration{Joint: true, OldVoters: oldVoters, NewVoters: newVoters})
+	if err != nil {
+		t.Fatal(err)
+	}
+	final, err := configurationCommand(CommandFinalizeConfiguration, VoterConfiguration{OldVoters: newVoters})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp := node.HandleAppendEntries(AppendEntriesRequest{Term: 1, LeaderID: "node1", LeaderCommit: 3, Entries: []LogEntry{
+		{Index: 1, Term: 1, Command: Command{Type: CommandAddLearner, Key: "node4", Value: "127.0.0.1:8084"}},
+		{Index: 2, Term: 1, Command: joint},
+		{Index: 3, Term: 1, Command: final},
+	}})
+	if !resp.Success {
+		t.Fatal("node rejected the log entries of the earlier promotion")
+	}
+	waitForApplied(t, node, 3)
+	if err := node.LastApplyError(); err != nil {
+		t.Fatalf("applying the promotion entries: %v", err)
+	}
+	node.mu.RLock()
+	defer node.mu.RUnlock()
+	if got := node.committedVoterConfiguration; got.Joint || got.Index != 3 || !sameVoterSet(got.OldVoters, newVoters) {
+		t.Fatalf("committed configuration = %+v, want stable %v at index 3", got, newVoters)
+	}
+}

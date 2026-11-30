@@ -129,7 +129,10 @@ func (n *Node) validateConfigurationTransitionLocked(command Command, current Vo
 	}
 	switch command.Type {
 	case CommandBeginJointConfiguration:
-		if current.Joint || !sameVoterSet(configuration.OldVoters, current.OldVoters) {
+		// Index 0 is a bootstrap set the log never recorded. A node started after a
+		// promotion already lists the promoted voter there, so the log's earlier
+		// changes cannot start from it; the leader's log is authoritative.
+		if current.Index != 0 && (current.Joint || !sameVoterSet(configuration.OldVoters, current.OldVoters)) {
 			return VoterConfiguration{}, fmt.Errorf("%w: joint configuration does not start from the active stable voter set", ErrInvalidConfiguration)
 		}
 		if sameVoterSet(configuration.OldVoters, configuration.NewVoters) {
