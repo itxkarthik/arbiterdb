@@ -41,8 +41,8 @@ func (s *GRPCServer) Put(ctx context.Context, req *api.PutRequest) (*api.PutResp
 	if err := validateKey(req.GetKey()); err != nil {
 		return nil, err
 	}
-	if len(req.GetValue()) > MaxValueBytes {
-		return nil, status.Errorf(codes.InvalidArgument, "value is %d bytes, limit is %d", len(req.GetValue()), MaxValueBytes)
+	if err := validateCommandSize(req.GetKey(), req.GetValue(), req.GetRequestId()); err != nil {
+		return nil, err
 	}
 
 	if s.node == nil {
@@ -133,6 +133,9 @@ func (s *GRPCServer) Delete(ctx context.Context, req *api.DeleteRequest) (*api.D
 	if err := validateKey(req.GetKey()); err != nil {
 		return nil, err
 	}
+	if err := validateCommandSize(req.GetKey(), req.GetRequestId()); err != nil {
+		return nil, err
+	}
 	if s.node == nil {
 		return nil, status.Error(
 			codes.FailedPrecondition,
@@ -154,9 +157,21 @@ func (s *GRPCServer) Delete(ctx context.Context, req *api.DeleteRequest) (*api.D
 	return &api.DeleteResponse{Success: true}, nil
 }
 
-// MaxValueBytes keeps every log entry far below MaxRaftMessageBytes, so one
-// write can never produce an AppendEntries message followers must reject.
-const MaxValueBytes = 1 << 20
+// MaxCommandBytes caps a client command's key, value and request ID together,
+// keeping every log entry far below MaxRaftMessageBytes so one write can never
+// produce an AppendEntries message followers must reject.
+const MaxCommandBytes = 1 << 20
+
+func validateCommandSize(fields ...string) error {
+	size := 0
+	for _, field := range fields {
+		size += len(field)
+	}
+	if size > MaxCommandBytes {
+		return status.Errorf(codes.InvalidArgument, "command is %d bytes, limit is %d", size, MaxCommandBytes)
+	}
+	return nil
+}
 
 func validateKey(key string) error {
 	if key == "" {
