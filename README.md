@@ -300,6 +300,7 @@ Build the latest server and CLI (`make build`), then start the original three-no
   "role": "learner",
   "address": "localhost:8083",
   "data_dir": "data/node4",
+  "snapshot_threshold": 1000,
   "peers": [
     {"id": "node1", "address": "localhost:8080"},
     {"id": "node2", "address": "localhost:8081"},

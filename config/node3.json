@@ -12,5 +12,6 @@
       "address": "localhost:8081"
     }
   ],
-  "data_dir": "data/node3"
+  "data_dir": "data/node3",
+  "snapshot_threshold": 1000
 }
