@@ -245,20 +245,28 @@ func TestGRPCServerPutRejectsInvalidKey(
 	}
 }
 
-// A value near the Raft message limit would produce an AppendEntries that
+// A command near the Raft message limit would produce an AppendEntries that
 // followers reject forever, stalling every later write; cap it at the door.
-func TestPutRejectsValueOverLimit(t *testing.T) {
+func TestCommandsOverSizeLimitAreRejected(t *testing.T) {
 	server, store, _ := newTestGRPCServer(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
+	over := strings.Repeat("x", MaxCommandBytes)
 
-	if _, err := server.Put(ctx, &api.PutRequest{Key: "big", Value: strings.Repeat("v", MaxValueBytes+1)}); status.Code(err) != codes.InvalidArgument {
-		t.Fatalf("oversized Put error = %v, want InvalidArgument", err)
+	for name, call := range map[string]func() error{
+		"big value":      func() error { _, err := server.Put(ctx, &api.PutRequest{Key: "big", Value: over}); return err },
+		"big key":        func() error { _, err := server.Put(ctx, &api.PutRequest{Key: over + "k"}); return err },
+		"big request ID": func() error { _, err := server.Put(ctx, &api.PutRequest{Key: "k", RequestId: over}); return err },
+		"big delete key": func() error { _, err := server.Delete(ctx, &api.DeleteRequest{Key: over + "k"}); return err },
+	} {
+		if err := call(); status.Code(err) != codes.InvalidArgument {
+			t.Fatalf("%s: error = %v, want InvalidArgument", name, err)
+		}
 	}
 	if _, ok := store.Get("big"); ok {
 		t.Fatal("oversized value was stored")
 	}
-	if _, err := server.Put(ctx, &api.PutRequest{Key: "max", Value: strings.Repeat("v", MaxValueBytes)}); err != nil {
+	if _, err := server.Put(ctx, &api.PutRequest{Key: "max", Value: over[len("max"):]}); err != nil {
 		t.Fatalf("Put at the limit failed: %v", err)
 	}
 }
