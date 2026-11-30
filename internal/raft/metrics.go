@@ -10,6 +10,7 @@ type nodeMetrics struct {
 	appendEntriesReceived  atomic.Uint64
 	replicationRPCFailures atomic.Uint64
 	snapshotsCreated       atomic.Uint64
+	snapshotFailures       atomic.Uint64
 	snapshotsInstalled     atomic.Uint64
 	snapshotBytesInstalled atomic.Uint64
 }
@@ -32,6 +33,7 @@ type MetricsSnapshot struct {
 	AppendEntriesReceived  uint64
 	ReplicationRPCFailures uint64
 	SnapshotsCreated       uint64
+	SnapshotFailures       uint64
 	SnapshotsInstalled     uint64
 	SnapshotBytesInstalled uint64
 }
@@ -56,6 +58,7 @@ func (n *Node) Metrics() MetricsSnapshot {
 	metrics.AppendEntriesReceived = n.metrics.appendEntriesReceived.Load()
 	metrics.ReplicationRPCFailures = n.metrics.replicationRPCFailures.Load()
 	metrics.SnapshotsCreated = n.metrics.snapshotsCreated.Load()
+	metrics.SnapshotFailures = n.metrics.snapshotFailures.Load()
 	metrics.SnapshotsInstalled = n.metrics.snapshotsInstalled.Load()
 	metrics.SnapshotBytesInstalled = n.metrics.snapshotBytesInstalled.Load()
 	return metrics

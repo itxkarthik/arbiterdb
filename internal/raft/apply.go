@@ -96,14 +96,23 @@ func (n *Node) runApplyLoop(ctx context.Context) error {
 		n.lastApplied = entry.Index
 		n.applyErr = nil
 		snapshotIndex := n.lastApplied
-		shouldSnapshot := n.snapshotThreshold > 0 && snapshotIndex-n.lastIncludedIndex >= n.snapshotThreshold
+		shouldSnapshot := n.snapshotThreshold > 0 && snapshotIndex-n.lastIncludedIndex >= n.snapshotThreshold && snapshotIndex >= n.snapshotRetryIndex
 		n.notifyProgressLocked()
 		n.mu.Unlock()
 
 		if shouldSnapshot {
 			// Pause delivery of later entries until the state-machine worker has
 			// exported this exact applied prefix.
-			_ = n.CreateSnapshotFromStateMachine(snapshotIndex)
+			if err := n.CreateSnapshotFromStateMachine(snapshotIndex); err != nil {
+				if ctx.Err() != nil {
+					return nil
+				}
+				n.mu.Lock()
+				n.metrics.snapshotFailures.Add(1)
+				n.snapshotRetryIndex = snapshotIndex + max(n.snapshotThreshold/4, 1)
+				n.logEventLocked("snapshot_failed", "index=%d retry_at=%d error=%q", snapshotIndex, n.snapshotRetryIndex, err)
+				n.mu.Unlock()
+			}
 		}
 	}
 }
