@@ -8,7 +8,6 @@ import (
 	"net"
 	"strconv"
 	"strings"
-	"sync"
 )
 
 var (
@@ -165,7 +164,7 @@ func (n *Node) applyLearnerLocked(record LearnerRecord) error {
 	if n.state == StateLeader && n.replicationLocks[peer.ID] == nil {
 		n.nextIndex[peer.ID] = n.lastLogIndexLocked() + 1
 		n.matchIndex[peer.ID] = 0
-		n.replicationLocks[peer.ID] = &sync.Mutex{}
+		n.replicationLocks[peer.ID] = &peerReplicator{}
 	}
 	n.logEventLocked("learner_added", "member=%s address=%s index=%d", peer.ID, peer.Address, record.Index)
 	return nil

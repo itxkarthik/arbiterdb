@@ -86,7 +86,7 @@ type Node struct {
 	nextIndex             map[string]uint64
 	matchIndex            map[string]uint64
 	replicationAckTerm    map[string]uint64
-	replicationLocks      map[string]*sync.Mutex
+	replicationLocks      map[string]*peerReplicator
 	replicationFailureLog map[string]time.Time
 
 	storage         Storage
@@ -170,7 +170,7 @@ func newNodeWithMembership(id string, selfRole MemberRole, peers []string, peerA
 		nextIndex:                   make(map[string]uint64),
 		matchIndex:                  make(map[string]uint64),
 		replicationAckTerm:          make(map[string]uint64),
-		replicationLocks:            make(map[string]*sync.Mutex),
+		replicationLocks:            make(map[string]*peerReplicator),
 		replicationFailureLog:       make(map[string]time.Time),
 		progressCh:                  make(chan struct{}),
 		done:                        make(chan struct{}),

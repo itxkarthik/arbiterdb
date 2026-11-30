@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sync"
 	"time"
 )
 
@@ -51,7 +50,7 @@ func (n *Node) startElectionLocked() (uint64, error) {
 	n.nextIndex = make(map[string]uint64)
 	n.matchIndex = make(map[string]uint64)
 	n.replicationAckTerm = make(map[string]uint64)
-	n.replicationLocks = make(map[string]*sync.Mutex)
+	n.replicationLocks = make(map[string]*peerReplicator)
 
 	n.metrics.electionsStarted.Add(1)
 	n.logEventLocked("election_started", "")
@@ -88,12 +87,12 @@ func (n *Node) becomeLeaderLocked() error {
 	n.nextIndex = make(map[string]uint64, len(n.peers))
 	n.matchIndex = make(map[string]uint64, len(n.peers))
 	n.replicationAckTerm = make(map[string]uint64, len(n.peers))
-	n.replicationLocks = make(map[string]*sync.Mutex, len(n.peers))
+	n.replicationLocks = make(map[string]*peerReplicator, len(n.peers))
 
 	for _, peer := range n.peers {
 		n.nextIndex[peer] = lastLogIndex + 1
 		n.matchIndex[peer] = 0
-		n.replicationLocks[peer] = &sync.Mutex{}
+		n.replicationLocks[peer] = &peerReplicator{}
 	}
 	n.notifyProgressLocked()
 	return nil
@@ -156,7 +155,7 @@ func (n *Node) becomeFollowerLocked(term uint64) error {
 	n.nextIndex = make(map[string]uint64)
 	n.matchIndex = make(map[string]uint64)
 	n.replicationAckTerm = make(map[string]uint64)
-	n.replicationLocks = make(map[string]*sync.Mutex)
+	n.replicationLocks = make(map[string]*peerReplicator)
 
 	if previousState != StateFollower || previousTerm != term {
 		n.logEventLocked("became_follower", "previous_state=%s previous_term=%d", previousState.String(), previousTerm)
@@ -195,7 +194,7 @@ func (n *Node) runElection(ctx context.Context) {
 	if configuration.HasQuorum(acknowledged) {
 		if n.becomeLeaderForTermLocked() == nil {
 			n.mu.Unlock()
-			go n.replicateToAll(ctx)
+			go n.signalReplicationAll()
 			go n.resumeJointConfiguration(ctx, term)
 			return
 		}
@@ -257,7 +256,7 @@ func (n *Node) runElection(ctx context.Context) {
 						wonElection = true
 						// Start now: a slow peer can make the loop exit on its
 						// timeout without reaching any code after it.
-						go n.replicateToAll(ctx)
+						go n.signalReplicationAll()
 						go n.resumeJointConfiguration(ctx, term)
 					}
 				}

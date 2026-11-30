@@ -22,12 +22,12 @@ func (n *Node) runHeartbeatLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			n.sendHeartbeats(ctx)
+			n.sendHeartbeats()
 		}
 	}
 }
 
-func (n *Node) sendHeartbeats(ctx context.Context) {
+func (n *Node) sendHeartbeats() {
 	n.mu.RLock()
 
 	if n.state != StateLeader || n.appendEntriesTransport == nil {
@@ -40,6 +40,6 @@ func (n *Node) sendHeartbeats(ctx context.Context) {
 	n.mu.RUnlock()
 
 	for _, peer := range peers {
-		go n.replicateToPeer(ctx, peer)
+		go n.signalReplication(peer)
 	}
 }

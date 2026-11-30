@@ -3,39 +3,65 @@ package raft
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
-func (n *Node) replicateToAll(ctx context.Context) {
-	n.mu.RLock()
+// peerReplicator serializes replication rounds to one peer. Callers that find a
+// round in progress set pending and return; the round's owner runs again, so
+// slow peers never collect a queue of blocked goroutines.
+type peerReplicator struct {
+	sync.Mutex
+	pending atomic.Bool
+}
 
+// signalReplicationAll requests a round to every peer without blocking.
+func (n *Node) signalReplicationAll() {
+	n.mu.RLock()
 	if n.state != StateLeader || n.appendEntriesTransport == nil {
 		n.mu.RUnlock()
 		return
 	}
-
 	peers := append([]string(nil), n.peers...)
 	n.mu.RUnlock()
-
-	var wg sync.WaitGroup
-
 	for _, peer := range peers {
-		wg.Go(func() {
-			n.replicateToPeer(ctx, peer)
-		})
+		go n.signalReplication(peer)
 	}
-	wg.Wait()
 }
 
-func (n *Node) replicateToPeer(ctx context.Context, peer string) {
-	peerLock := n.replicationLockForPeer(peer)
-	if peerLock == nil {
+// signalReplication runs a round to peer now if none is running, otherwise
+// leaves it to the running round's owner. The outer loop re-checks pending
+// after unlocking so a signal that raced with Unlock is not lost. Rounds use
+// the node's context: the owner may run a round on another caller's behalf, so
+// no caller's context may cancel it.
+func (n *Node) signalReplication(peer string) {
+	replicator := n.replicationLockForPeer(peer)
+	if replicator == nil {
 		return
 	}
+	replicator.pending.Store(true)
+	for replicator.pending.Load() && replicator.TryLock() {
+		for replicator.pending.Swap(false) {
+			n.replicateRound(n.backgroundContext(), peer)
+		}
+		replicator.Unlock()
+	}
+}
 
-	peerLock.Lock()
-	defer peerLock.Unlock()
+// replicateToPeer runs one round to peer, waiting for any round in progress.
+func (n *Node) replicateToPeer(ctx context.Context, peer string) {
+	replicator := n.replicationLockForPeer(peer)
+	if replicator == nil {
+		return
+	}
+	replicator.Lock()
+	defer replicator.Unlock()
+	n.replicateRound(ctx, peer)
+}
 
+// replicateRound sends entries or a snapshot until peer is caught up or an RPC
+// fails. The caller holds the peer's replicator lock.
+func (n *Node) replicateRound(ctx context.Context, peer string) {
 	peerAddress := n.peerAddress(peer)
 	if peerAddress == "" {
 		return
@@ -151,7 +177,7 @@ func (n *Node) processInstallSnapshotResponse(peer string, requestTerm, snapshot
 	return false
 }
 
-func (n *Node) replicationLockForPeer(peer string) *sync.Mutex {
+func (n *Node) replicationLockForPeer(peer string) *peerReplicator {
 	n.mu.RLock()
 	defer n.mu.RUnlock()
 

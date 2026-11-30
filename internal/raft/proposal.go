@@ -71,8 +71,9 @@ func (n *Node) Propose(ctx context.Context, command Command) (LogEntry, error) {
 
 	n.mu.Unlock()
 
-	// Trigger replication immediately. Propose does not wait for every peer RPC directly.
-	go n.replicateToAll(ctx)
+	// Not tied to ctx: the client's context ends with this RPC, and cancelling
+	// the round with it would stall delivery to followers.
+	n.signalReplicationAll()
 
 	if err := n.waitForEntryApplied(ctx, entry.Index, proposalTerm); err != nil {
 		n.metrics.proposalFailures.Add(1)
