@@ -72,7 +72,7 @@ func TestRetryHelpers(t *testing.T) {
 		retryable bool
 	}{
 		{name: "unavailable", err: status.Error(codes.Unavailable, "unavailable"), retryable: true},
-		{name: "failed precondition", err: status.Error(codes.FailedPrecondition, "not leader"), retryable: true},
+		{name: "failed precondition without not-leader header", err: status.Error(codes.FailedPrecondition, "not a learner"), retryable: false},
 		{name: "invalid argument", err: status.Error(codes.InvalidArgument, "invalid"), retryable: false},
 		{name: "plain error", err: assertError{}, retryable: false},
 	}
