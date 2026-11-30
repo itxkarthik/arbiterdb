@@ -3,6 +3,8 @@ package raft
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"testing"
 	"time"
 )
@@ -149,4 +151,50 @@ func TestPromoteLearnerRejectsDifferentConcurrentJointTransition(t *testing.T) {
 	if err := node.PromoteLearner(t.Context(), "other"); !errors.Is(err, ErrConfigurationInProgress) {
 		t.Fatalf("other promotion = %v", err)
 	}
+}
+
+// With 17 voters a copied slice has spare capacity, so appending the learner
+// used to share the backing array and the sort reordered OldVoters (#17).
+func TestPromoteLearnerKeepsOldVotersWithSpareCapacity(t *testing.T) {
+	var peers []Peer
+	committed := []string{"n00"}
+	for i := 1; i < 17; i++ {
+		id := fmt.Sprintf("n%02d", i)
+		peers = append(peers, Peer{ID: id, Address: id, Role: MemberVoter})
+		committed = append(committed, id)
+	}
+	peers = append(peers, Peer{ID: "a00", Address: "a00", Role: MemberLearner}) // sorts first
+	node, err := NewNodeWithRaftTransportMembership("n00", MemberVoter, peers, &memoryStorage{}, &promotionTransport{}, make(chan ApplyMsg, 16), make(chan AppliedMsg, 16))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := node.startElection(); err != nil {
+		t.Fatal(err)
+	}
+	if err := node.becomeLeader(); err != nil {
+		t.Fatal(err)
+	}
+	startTestApplication(t, node, noopStateMachine{})
+	node.mu.Lock()
+	node.replicationAckTerm["a00"] = node.currentTerm
+	node.mu.Unlock()
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	if err := node.PromoteLearner(ctx, "a00"); err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range node.LogEntries() {
+		if entry.Command.Type != CommandBeginJointConfiguration {
+			continue
+		}
+		config, err := decodeConfigurationCommand(entry.Command)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(config.OldVoters, committed) {
+			t.Fatalf("joint OldVoters = %v, want %v", config.OldVoters, committed)
+		}
+		return
+	}
+	t.Fatal("no joint configuration entry was proposed")
 }

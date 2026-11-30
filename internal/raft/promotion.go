@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 )
@@ -84,8 +84,10 @@ func (n *Node) PromoteLearner(ctx context.Context, id string) error {
 		}
 		oldVoters := append([]string(nil), n.committedVoterConfiguration.OldVoters...)
 		n.mu.RUnlock()
-		newVoters := append(oldVoters, id)
-		sort.Strings(newVoters)
+		// Concat copies: appending to oldVoters could reuse its spare capacity
+		// and the sort would then reorder oldVoters in place.
+		newVoters := slices.Concat(oldVoters, []string{id})
+		slices.Sort(newVoters)
 		jointCommand, err := configurationCommand(CommandBeginJointConfiguration, VoterConfiguration{
 			OldVoters: oldVoters,
 			NewVoters: newVoters,
