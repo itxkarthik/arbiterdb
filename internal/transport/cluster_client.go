@@ -149,14 +149,18 @@ func (c *ClusterClient) executeTarget(ctx context.Context, operation targetOpera
 			c.setLeader(target)
 			return nil
 		}
-		if leader, hinted := leaderHint(err, headers); hinted && leader != "" {
+		leader, hinted := leaderHint(err, headers)
+		switch {
+		case hinted && leader != "":
 			c.setLeader(leader)
 			target = leader
 			attempted[leader] = false
-		} else if !retryable(err) {
-			return err
-		} else {
+		case hinted || retryable(err):
 			target = ""
+		default:
+			// Includes FailedPrecondition without the not-leader header: a real
+			// rejection (for example "member is not a learner") the caller must see.
+			return err
 		}
 
 		if err := waitRetry(ctx, retryDelay(attempt)); err != nil {
@@ -220,8 +224,11 @@ func leaderHint(err error, headers metadata.MD) (string, bool) {
 	}
 	return addresses[0], true
 }
+
+// retryable reports transport failures worth trying on another node. Not-leader
+// FailedPrecondition responses are recognised separately by leaderHint.
 func retryable(err error) bool {
-	return status.Code(err) == codes.Unavailable || status.Code(err) == codes.FailedPrecondition
+	return status.Code(err) == codes.Unavailable
 }
 func retryDelay(attempt int) time.Duration {
 	delay := time.Duration(attempt+1) * 50 * time.Millisecond

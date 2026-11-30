@@ -19,8 +19,5 @@ func TestRaftProposalStatusMapsStepDownToFailedPrecondition(t *testing.T) {
 		if code := status.Code(got); code != codes.FailedPrecondition {
 			t.Fatalf("raftProposalStatus(%v) code = %s, want FailedPrecondition", err, code)
 		}
-		if !retryable(got) {
-			t.Fatalf("status %v is not retryable by ClusterClient", got)
-		}
 	}
 }

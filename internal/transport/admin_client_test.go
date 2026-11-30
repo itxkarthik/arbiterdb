@@ -214,3 +214,26 @@ func TestAdminClientListMembersKeepsLeaderCache(t *testing.T) {
 		t.Fatalf("members=%v error=%v cached=%q", response, err, client.initialTarget())
 	}
 }
+
+// A leader's FailedPrecondition without the not-leader header is a real
+// rejection: return it after one call instead of retrying every node (#18).
+func TestAdminClientPromoteLearnerReturnsRejectionWithoutRetry(t *testing.T) {
+	client, err := NewClusterClient([]string{"leader", "other"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	var calls atomic.Int32
+	reject := &testAdminService{promote: func(context.Context, *api.PromoteLearnerRequest) (*api.PromoteLearnerResponse, error) {
+		calls.Add(1)
+		return nil, status.Error(codes.FailedPrecondition, "member is not a learner")
+	}}
+	cacheTestAdmin(t, client, "leader", reject)
+	cacheTestAdmin(t, client, "other", reject)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	err = client.PromoteLearner(ctx, "node2")
+	if status.Code(err) != codes.FailedPrecondition || status.Convert(err).Message() != "member is not a learner" || calls.Load() != 1 {
+		t.Fatalf("error=%v calls=%d, want the rejection after 1 call", err, calls.Load())
+	}
+}
