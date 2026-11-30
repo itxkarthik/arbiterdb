@@ -40,6 +40,7 @@ func NewMetricsHandler(node *raft.Node) http.Handler {
 		writeCounter(writer, "arbiterdb_raft_append_entries_received_total", "AppendEntries RPCs handled by this node.", nodeLabel, metrics.AppendEntriesReceived)
 		writeCounter(writer, "arbiterdb_raft_replication_rpc_failures_total", "Failed outbound AppendEntries or InstallSnapshot RPCs.", nodeLabel, metrics.ReplicationRPCFailures)
 		writeCounter(writer, "arbiterdb_raft_snapshots_created_total", "Local snapshots successfully created.", nodeLabel, metrics.SnapshotsCreated)
+		writeCounter(writer, "arbiterdb_raft_snapshot_failures_total", "Automatic local snapshots that failed.", nodeLabel, metrics.SnapshotFailures)
 		writeCounter(writer, "arbiterdb_raft_snapshots_installed_total", "Leader snapshots successfully installed.", nodeLabel, metrics.SnapshotsInstalled)
 		writeCounter(writer, "arbiterdb_raft_snapshot_bytes_installed_total", "Snapshot payload bytes successfully installed.", nodeLabel, metrics.SnapshotBytesInstalled)
 	})

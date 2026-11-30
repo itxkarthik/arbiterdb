@@ -106,6 +106,9 @@ type Node struct {
 	snapshotRequestCh chan SnapshotRequest
 	snapshotApplyCh   chan SnapshotApplyMsg
 	snapshotThreshold uint64
+	// snapshotRetryIndex delays the next automatic snapshot after a failure so a
+	// persistent error does not re-export the whole state on every apply.
+	snapshotRetryIndex uint64
 }
 
 func NewNode(id string, peers []string, storage Storage, applyCh chan ApplyMsg, appliedCh chan AppliedMsg) (*Node, error) {
