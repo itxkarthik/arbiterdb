@@ -239,14 +239,20 @@ func TestStorageRestoresAppliedIndex(t *testing.T) {
 		t.Fatal(err)
 	}
 	startTestApplication(t, node, &recordingStateMachine{})
+	// Entry 1 has Raft-side effects (a learner registration), so its application
+	// is persisted. Entry 2 is a plain write: the state machine tracks it, and
+	// Raft replays it after a restart instead of fsyncing per write (#15).
+	if _, err := node.appendEntry(Command{Type: CommandAddLearner, Key: "node4", Value: "127.0.0.1:8084"}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := node.appendEntry(Command{Type: CommandPut, Key: "key", Value: "value"}); err != nil {
 		t.Fatal(err)
 	}
 	node.mu.Lock()
-	node.commitIndex = 1
+	node.commitIndex = 2
 	node.notifyProgressLocked()
 	node.mu.Unlock()
-	waitForApplied(t, node, 1)
+	waitForApplied(t, node, 2)
 
 	restarted := newTestNode(t, "node1", nil)
 	if err := restarted.SetStorage(storage); err != nil {
