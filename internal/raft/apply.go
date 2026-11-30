@@ -75,14 +75,21 @@ func (n *Node) runApplyLoop(ctx context.Context) error {
 			return n.recordApplyError(err)
 		}
 		var applyErr error
+		raftSideEffects := true
 		switch entry.Command.Type {
 		case CommandAddLearner:
 			record := LearnerRecord{Index: entry.Index, Peer: Peer{ID: entry.Command.Key, Address: entry.Command.Value, Role: MemberLearner}}
 			applyErr = n.applyLearnerLocked(record)
 		case CommandBeginJointConfiguration, CommandFinalizeConfiguration:
 			applyErr = n.applyVoterConfigurationLocked(entry)
+		default:
+			raftSideEffects = false
 		}
-		if progressStorage, ok := n.storage.(appliedIndexStorage); ok && applyErr == nil {
+		// Persist lastApplied only past entries with Raft-side effects. Plain
+		// writes are replayed after a restart and skipped by the state machine,
+		// which records its own applied index; persisting them cost two fsyncs
+		// and a state-file rewrite per write. Snapshots also advance it.
+		if progressStorage, ok := n.storage.(appliedIndexStorage); ok && applyErr == nil && raftSideEffects {
 			if err := progressStorage.SaveAppliedIndex(entry.Index); err != nil {
 				applyErr = fmt.Errorf("persist applied index %d: %w", entry.Index, err)
 			}

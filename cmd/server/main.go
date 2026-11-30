@@ -115,7 +115,7 @@ func run(cfg config.NodeConfig) error {
 	node.SetSnapshotApplyChannel(snapshotApplyCh)
 	node.SetSnapshotThreshold(cfg.SnapshotThreshold)
 
-	go runStateMachine(ctx, machine, applyCh, appliedCh, snapshotRequestCh, snapshotApplyCh, node.LastApplied())
+	go runStateMachine(ctx, machine, applyCh, appliedCh, snapshotRequestCh, snapshotApplyCh)
 
 	listener, err := net.Listen("tcp", cfg.Address)
 	if err != nil {
@@ -190,18 +190,13 @@ func run(cfg config.NodeConfig) error {
 // alive until the supervisor sends SIGKILL.
 const shutdownTimeout = 5 * time.Second
 
-func runStateMachine(ctx context.Context, machine *statemachine.KVStateMachine, applyCh <-chan raft.ApplyMsg, appliedCh chan<- raft.AppliedMsg, snapshotRequests <-chan raft.SnapshotRequest, snapshotApplies <-chan raft.SnapshotApplyMsg, appliedIndex uint64) {
+func runStateMachine(ctx context.Context, machine *statemachine.KVStateMachine, applyCh <-chan raft.ApplyMsg, appliedCh chan<- raft.AppliedMsg, snapshotRequests <-chan raft.SnapshotRequest, snapshotApplies <-chan raft.SnapshotApplyMsg) {
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case msg := <-applyCh:
 			err := machine.ApplyAt(msg.Index, msg.Term, msg.Command)
-			if err == nil {
-				// An entry already covered by an installed snapshot is skipped by
-				// ApplyAt and must not move the worker's index backwards.
-				appliedIndex = max(appliedIndex, msg.Index)
-			}
 			select {
 			case <-ctx.Done():
 				return
@@ -210,8 +205,11 @@ func runStateMachine(ctx context.Context, machine *statemachine.KVStateMachine, 
 		case request := <-snapshotRequests:
 			var data []byte
 			var err error
-			if request.Index != appliedIndex {
-				err = fmt.Errorf("snapshot requested at index %d while state machine is at %d", request.Index, appliedIndex)
+			// Compare with the machine itself: after a restart Raft replays
+			// entries the machine already applied, and a snapshot labelled with
+			// the lower index would hold later state.
+			if applied := machine.AppliedIndex(); request.Index != applied {
+				err = fmt.Errorf("snapshot requested at index %d while state machine is at %d", request.Index, applied)
 			} else {
 				data, err = machine.Snapshot()
 			}
@@ -236,10 +234,6 @@ func runStateMachine(ctx context.Context, machine *statemachine.KVStateMachine, 
 			}
 		case request := <-snapshotApplies:
 			err := machine.InstallSnapshot(request.LastIncludedIndex, request.Data)
-			if err == nil {
-				// A skipped (older) install must not move the index backwards.
-				appliedIndex = machine.AppliedIndex()
-			}
 			select {
 			case <-ctx.Done():
 				return
