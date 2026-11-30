@@ -3,7 +3,9 @@ package raft
 import (
 	"context"
 	"errors"
+	"runtime"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -527,5 +529,61 @@ func TestReplicationStepsDownOnHigherTerm(
 			"expected term 5, got %d",
 			node.CurrentTerm(),
 		)
+	}
+}
+
+// A peer whose RPC blocks must not collect a queue of replication goroutines,
+// and an entry proposed meanwhile goes out in the next round (#11).
+func TestSlowPeerDoesNotPileUpReplicationGoroutines(t *testing.T) {
+	node := newTestNode(t, "node1", []string{"node2"})
+	attachTestStateMachine(t, node)
+	release := make(chan struct{})
+	var calls atomic.Int32
+	var maxIndexSent atomic.Uint64
+	node.appendEntriesTransport = appendEntriesTransportFunc(func(_ context.Context, _ string, request AppendEntriesRequest) (AppendEntriesResponse, error) {
+		if calls.Add(1) == 1 {
+			<-release // the first round hangs, like an unreachable peer
+		}
+		for _, entry := range request.Entries {
+			if entry.Index > maxIndexSent.Load() {
+				maxIndexSent.Store(entry.Index)
+			}
+		}
+		return AppendEntriesResponse{Term: request.Term, Success: true}, nil
+	})
+	if _, err := node.startElection(); err != nil {
+		t.Fatal(err)
+	}
+	if err := node.becomeLeader(); err != nil {
+		t.Fatal(err)
+	}
+	node.sendHeartbeats()
+	for calls.Load() == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	baseline := runtime.NumGoroutine()
+
+	proposed := make(chan LogEntry, 1)
+	go func() {
+		entry, _ := node.Propose(t.Context(), Command{Type: CommandPut, Key: "k", Value: "v"})
+		proposed <- entry
+	}()
+	for range 40 { // two seconds of heartbeats
+		node.sendHeartbeats()
+		time.Sleep(2 * time.Millisecond)
+	}
+	time.Sleep(20 * time.Millisecond)
+	if grown := runtime.NumGoroutine() - baseline; grown > 5 {
+		t.Fatalf("goroutines grew by %d while the peer was blocked", grown)
+	}
+
+	close(release)
+	select {
+	case entry := <-proposed:
+		if maxIndexSent.Load() < entry.Index {
+			t.Fatalf("entry %d was never sent (max sent %d)", entry.Index, maxIndexSent.Load())
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("proposal made during the blocked round was not delivered")
 	}
 }

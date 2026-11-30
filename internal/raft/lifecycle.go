@@ -44,3 +44,14 @@ func (n *Node) Run(ctx context.Context) error {
 	wg.Wait()
 	return failure
 }
+
+// backgroundContext is the context for node-owned work started on behalf of a
+// request: Run's context, or Background before Run starts (tests).
+func (n *Node) backgroundContext() context.Context {
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+	if n.runContext != nil {
+		return n.runContext
+	}
+	return context.Background()
+}

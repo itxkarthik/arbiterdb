@@ -1,6 +1,7 @@
 package raft
 
 import (
+	"context"
 	"sync"
 	"testing"
 )
@@ -131,4 +132,27 @@ func startTestApplication(t testing.TB, node *Node, machine StateMachine) {
 			}
 		}
 	}()
+}
+
+// replicateToAll runs one blocking round to every peer; tests use it to
+// push the log out deterministically.
+func (n *Node) replicateToAll(ctx context.Context) {
+	n.mu.RLock()
+
+	if n.state != StateLeader || n.appendEntriesTransport == nil {
+		n.mu.RUnlock()
+		return
+	}
+
+	peers := append([]string(nil), n.peers...)
+	n.mu.RUnlock()
+
+	var wg sync.WaitGroup
+
+	for _, peer := range peers {
+		wg.Go(func() {
+			n.replicateToPeer(ctx, peer)
+		})
+	}
+	wg.Wait()
 }
