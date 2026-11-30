@@ -252,17 +252,44 @@ func (n *Node) processAppendEntriesResponse(peer string, requestTerm uint64, req
 		if progressChanged {
 			n.notifyProgressLocked()
 		}
-
-		return true
+		// Keep sending batches until the follower has the whole log.
+		return n.nextIndex[peer] > n.lastLogIndexLocked()
 	}
 	currentNextIndex := n.nextIndex[peer]
 
 	if currentNextIndex == 0 {
 		currentNextIndex = req.PrevLogIndex + 1
 	}
-	if currentNextIndex > 1 {
-		n.nextIndex[peer] = currentNextIndex - 1
-		return false
+	next := uint64(0)
+	switch {
+	case resp.ConflictTerm != 0:
+		next = resp.ConflictIndex
+		if last, ok := n.lastIndexOfTermLocked(resp.ConflictTerm); ok {
+			next = last + 1
+		}
+	case resp.ConflictIndex != 0:
+		next = resp.ConflictIndex
 	}
-	return true
+	if next == 0 || next == currentNextIndex || next > n.lastLogIndexLocked()+1 {
+		// No usable hint (or an older follower): step back one entry.
+		if currentNextIndex <= 1 {
+			return true
+		}
+		next = currentNextIndex - 1
+	}
+	n.nextIndex[peer] = next
+	return false
+}
+
+// lastIndexOfTermLocked finds the leader's last log entry with term.
+func (n *Node) lastIndexOfTermLocked(term uint64) (uint64, bool) {
+	for i := len(n.log) - 1; i >= 0; i-- {
+		if n.log[i].Term == term {
+			return n.log[i].Index, true
+		}
+		if n.log[i].Term < term {
+			break
+		}
+	}
+	return 0, false
 }

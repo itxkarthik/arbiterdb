@@ -50,6 +50,7 @@ func (n *Node) handleAppendEntriesLocked(req AppendEntriesRequest) AppendEntries
 	n.resetElectionTimer()
 
 	if !n.matchesPreviousLogLocked(req.PrevLogIndex, req.PrevLogTerm) {
+		resp.ConflictIndex, resp.ConflictTerm = n.conflictHintLocked(req.PrevLogIndex)
 		return resp
 	}
 
@@ -67,13 +68,12 @@ func (n *Node) handleAppendEntriesLocked(req AppendEntriesRequest) AppendEntries
 		return resp
 	}
 
-	if req.LeaderCommit > n.commitIndex {
-		lastLogIndex := n.lastLogIndexLocked()
-		newCommitIndex := minUint64(req.LeaderCommit, lastLogIndex)
-		if newCommitIndex > n.commitIndex {
-			n.commitIndex = newCommitIndex
-			n.notifyProgressLocked()
-		}
+	// Figure 2: commit only up to the last entry this request verified. Entries
+	// past it may be stale leftovers that a batched request did not cover.
+	lastNewIndex := req.PrevLogIndex + uint64(len(req.Entries))
+	if newCommitIndex := min(req.LeaderCommit, lastNewIndex); newCommitIndex > n.commitIndex {
+		n.commitIndex = newCommitIndex
+		n.notifyProgressLocked()
 	}
 	resp.Term = n.currentTerm
 	resp.Success = true
@@ -150,9 +150,23 @@ func (n *Node) mergeEntriesLocked(entries []LogEntry) error {
 	return nil
 }
 
-func minUint64(a, b uint64) uint64 {
-	if a < b {
-		return a
+// conflictHintLocked lets the leader skip a whole mismatching term per round
+// trip instead of one index.
+func (n *Node) conflictHintLocked(prevLogIndex uint64) (index, term uint64) {
+	lastLogIndex := n.lastLogIndexLocked()
+	if prevLogIndex > lastLogIndex {
+		return lastLogIndex + 1, 0
 	}
-	return b
+	if prevLogIndex < n.lastIncludedIndex {
+		return n.lastIncludedIndex + 1, 0 // our prefix is committed and matches
+	}
+	term, _ = n.termAtIndexLocked(prevLogIndex)
+	index = prevLogIndex
+	for index > n.lastIncludedIndex+1 {
+		if previous, _ := n.termAtIndexLocked(index - 1); previous != term {
+			break
+		}
+		index--
+	}
+	return index, term
 }
