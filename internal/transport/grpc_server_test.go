@@ -3,6 +3,7 @@ package transport
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -241,5 +242,23 @@ func TestGRPCServerPutRejectsInvalidKey(
 			codes.InvalidArgument,
 			status.Code(err),
 		)
+	}
+}
+
+// A value near the Raft message limit would produce an AppendEntries that
+// followers reject forever, stalling every later write; cap it at the door.
+func TestPutRejectsValueOverLimit(t *testing.T) {
+	server, store, _ := newTestGRPCServer(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	if _, err := server.Put(ctx, &api.PutRequest{Key: "big", Value: strings.Repeat("v", MaxValueBytes+1)}); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("oversized Put error = %v, want InvalidArgument", err)
+	}
+	if _, ok := store.Get("big"); ok {
+		t.Fatal("oversized value was stored")
+	}
+	if _, err := server.Put(ctx, &api.PutRequest{Key: "max", Value: strings.Repeat("v", MaxValueBytes)}); err != nil {
+		t.Fatalf("Put at the limit failed: %v", err)
 	}
 }

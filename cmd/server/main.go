@@ -137,7 +137,7 @@ func run(cfg config.NodeConfig) error {
 		}
 	}
 
-	server := grpc.NewServer()
+	server := grpc.NewServer(grpc.MaxRecvMsgSize(transport.MaxRaftMessageBytes))
 	api.RegisterKVServiceServer(server, transport.NewGRPCServer(store, node))
 	api.RegisterRaftServiceServer(server, transport.NewRaftGRPCServer(node))
 	api.RegisterAdminServiceServer(server, transport.NewAdminGRPCServer(node))
