@@ -178,6 +178,10 @@ Writes are acknowledged only after their Raft entry is:
 
 Followers reject client operations and return leader information. The cluster-aware client performs bounded retries with context deadlines and reuses one request ID across write attempts. Applied request IDs are included in snapshots, giving remembered requests an at-most-once state-machine effect.
 
+A request ID is remembered for 100,000 Raft log entries after it is applied. The window is measured in log index rather than time, so every replica makes the same decision; a retry within the window has no second effect, and an ID reused after it is treated as a new request. A client command (key, value and request ID together) is limited to 1 MiB.
+
+**Upgrading from a version without the window:** older snapshots stored request IDs without the index at which they were applied. A node restored from such a snapshot dates those IDs at the snapshot index, while a node rebuilt from its WAL keeps the original index, and later snapshots preserve both dates. Do not reuse a request ID applied before the upgrade until the log is more than 100,000 entries past the newest snapshot written by the old version.
+
 `GET` is routed to the node currently believed to be leader. ArbiterDB does **not yet implement Raft ReadIndex or a quorum-confirmed read barrier**, so the current read path should not be described as fully linearizable during every possible partition or leadership transition.
 
 ## Testing
