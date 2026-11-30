@@ -30,6 +30,11 @@ type AppendEntriesRequest struct {
 type AppendEntriesResponse struct {
 	Term    uint64
 	Success bool
+	// On a log mismatch, ConflictTerm is the follower's term at PrevLogIndex
+	// (0 if it has no entry there) and ConflictIndex is the first index of that
+	// term, or where its log ends. Zero values mean no hint.
+	ConflictIndex uint64
+	ConflictTerm  uint64
 }
 
 type AppendEntriesTransport interface {

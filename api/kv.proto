@@ -162,6 +162,10 @@ message AppendEntriesRequest {
 message AppendEntriesResponse {
     uint64 term = 1;
     bool success = 2;
+    // Log-mismatch hint: the follower's term at prev_log_index (0 if it has no
+    // entry there) and the first index of that term, or where its log ends.
+    uint64 conflict_index = 3;
+    uint64 conflict_term = 4;
 }
 
 message InstallSnapshotRequest {

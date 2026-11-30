@@ -1,6 +1,9 @@
 package raft
 
-import "errors"
+import (
+	"errors"
+	"slices"
+)
 
 func (n *Node) appendEntry(command Command) (LogEntry, error) {
 	n.mu.Lock()
@@ -126,6 +129,13 @@ func (n *Node) termAtIndexLocked(index uint64) (uint64, bool) {
 	return entry.Term, true
 }
 
+// Batch limits keep each AppendEntries request well under the gRPC message
+// limit; the leader keeps sending batches while a follower is behind.
+const (
+	maxAppendEntries      = 512
+	maxAppendEntriesBytes = 1 << 20
+)
+
 func (n *Node) entriesFromIndexLocked(index uint64) ([]LogEntry, bool) {
 	lastLogIndex := n.lastLogIndexLocked()
 
@@ -138,8 +148,14 @@ func (n *Node) entriesFromIndexLocked(index uint64) ([]LogEntry, bool) {
 	}
 
 	start := int(index - n.lastIncludedIndex - 1)
-	entries := make([]LogEntry, len(n.log[start:]))
-	copy(entries, n.log[start:])
-
-	return entries, true
+	end, size := start, 0
+	for end < len(n.log) && end-start < maxAppendEntries {
+		command := n.log[end].Command
+		size += len(command.Key) + len(command.Value) + len(command.RequestID) + 32
+		if end > start && size > maxAppendEntriesBytes {
+			break // always send at least one entry
+		}
+		end++
+	}
+	return slices.Clone(n.log[start:end]), true
 }

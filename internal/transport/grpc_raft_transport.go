@@ -176,8 +176,10 @@ func (t *GRPCRaftTransport) AppendEntries(ctx context.Context, peer string, req 
 	}
 
 	return raft.AppendEntriesResponse{
-		Term:    resp.GetTerm(),
-		Success: resp.GetSuccess(),
+		Term:          resp.GetTerm(),
+		Success:       resp.GetSuccess(),
+		ConflictIndex: resp.GetConflictIndex(),
+		ConflictTerm:  resp.GetConflictTerm(),
 	}, nil
 }
 

@@ -99,8 +99,10 @@ func (s *RaftGRPCServer) AppendEntries(ctx context.Context, req *api.AppendEntri
 	)
 
 	return &api.AppendEntriesResponse{
-		Term:    response.Term,
-		Success: response.Success,
+		Term:          response.Term,
+		Success:       response.Success,
+		ConflictIndex: response.ConflictIndex,
+		ConflictTerm:  response.ConflictTerm,
 	}, nil
 }
 
