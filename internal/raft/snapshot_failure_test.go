@@ -6,6 +6,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/itxkarthik/arbiterdb/internal/snapshot"
 )
 
 // exportCountingMachine counts full state exports requested by Raft.
@@ -54,5 +56,53 @@ func TestFailedAutomaticSnapshotBacksOff(t *testing.T) {
 	failures := node.Metrics().SnapshotFailures
 	if exported := uint64(exports.Load()); failures == 0 || exported-failures > 1 {
 		t.Fatalf("SnapshotFailures = %d, exports = %d", failures, exported)
+	}
+}
+
+// The worker learns whether the snapshot it exported was saved, so it only
+// compacts its WAL after a durable save (#13).
+func TestSnapshotRequestReportsPersistence(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		store   snapshot.Store
+		wantErr bool
+	}{
+		{"saved", nil, false},
+		{"save fails", failingSnapshotStore{err: errors.New("disk full")}, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			node := newTestNode(t, "node1", nil)
+			store := test.store
+			if store == nil {
+				fileStore, err := snapshot.NewFileStore(t.TempDir())
+				if err != nil {
+					t.Fatal(err)
+				}
+				store = fileStore
+			}
+			node.SetSnapshotStore(store)
+			requests := make(chan SnapshotRequest, 1)
+			node.SetSnapshotRequestChannel(requests)
+			node.mu.Lock()
+			node.log = []LogEntry{{Index: 1, Term: 1, Command: Command{Type: CommandNoop}}}
+			node.commitIndex, node.lastApplied = 1, 1
+			node.mu.Unlock()
+
+			persisted := make(chan error, 1)
+			go func() {
+				request := <-requests
+				request.Result <- SnapshotResult{Data: []byte("state")}
+				persisted <- <-request.Persisted
+			}()
+			createErr := node.CreateSnapshotFromStateMachine(1)
+			select {
+			case err := <-persisted:
+				if (err != nil) != test.wantErr || (createErr != nil) != test.wantErr {
+					t.Fatalf("Persisted = %v, Create = %v, want error %t", err, createErr, test.wantErr)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("worker never learned whether the snapshot was saved")
+			}
+		})
 	}
 }

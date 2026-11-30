@@ -58,6 +58,12 @@ func (w *WAL) Append(record string) error {
 // Reset atomically removes all records. It is used after installing a Raft
 // snapshot because that snapshot becomes the state-machine recovery base.
 func (w *WAL) Reset() error {
+	return w.Rewrite(nil)
+}
+
+// Rewrite atomically replaces the WAL with records: a crash leaves either the
+// old file or the new one, never a mix.
+func (w *WAL) Rewrite(records []string) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
@@ -68,6 +74,12 @@ func (w *WAL) Reset() error {
 	file, err := os.OpenFile(temporary, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
 	if err != nil {
 		return fmt.Errorf("failed to create temporary WAL: %w", err)
+	}
+	for _, record := range records {
+		if _, err := file.WriteString(record + "\n"); err != nil {
+			_ = file.Close()
+			return fmt.Errorf("failed to write temporary WAL: %w", err)
+		}
 	}
 	if err := file.Sync(); err != nil {
 		_ = file.Close()

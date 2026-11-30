@@ -250,6 +250,36 @@ func (s *KVStateMachine) restoreSnapshotLocked(state snapshotState, index uint64
 	return nil
 }
 
+// CompactWAL drops WAL records covered by a durably saved snapshot at index,
+// so the WAL and restart time stay bounded. Unindexed legacy records are
+// dropped too: RecoverAfter cannot replay them after a snapshot anyway.
+func (s *KVStateMachine) CompactWAL(index uint64) error {
+	if err := s.validate(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	records, err := s.wal.Replay()
+	if err != nil {
+		return fmt.Errorf("read WAL for compaction: %w", err)
+	}
+	kept := records[:0]
+	for i, record := range records {
+		walRecord, _, err := decodeWALRecord(record)
+		if err != nil {
+			return fmt.Errorf("decode WAL record %d for compaction: %w", i, err)
+		}
+		if walRecord.Index > index {
+			kept = append(kept, record)
+		}
+	}
+	if len(kept) == len(records) {
+		return nil
+	}
+	return s.wal.Rewrite(kept)
+}
+
 func (s *KVStateMachine) Recover() error {
 	return s.RecoverAfter(0)
 }

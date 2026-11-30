@@ -220,6 +220,20 @@ func runStateMachine(ctx context.Context, machine *statemachine.KVStateMachine, 
 				return
 			case request.Result <- raft.SnapshotResult{Data: data, Err: err}:
 			}
+			if err != nil || request.Persisted == nil {
+				continue
+			}
+			// Raft pauses applies while it saves, so nothing races the rewrite.
+			select {
+			case <-ctx.Done():
+				return
+			case saveErr := <-request.Persisted:
+				if saveErr == nil {
+					if err := machine.CompactWAL(request.Index); err != nil {
+						log.Printf("event=wal_compaction_failed index=%d error=%q", request.Index, err)
+					}
+				}
+			}
 		case request := <-snapshotApplies:
 			err := machine.InstallSnapshot(request.LastIncludedIndex, request.Data)
 			if err == nil {
