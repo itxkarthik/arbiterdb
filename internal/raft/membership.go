@@ -125,12 +125,21 @@ func (n *Node) applyLearnerLocked(record LearnerRecord) error {
 			return nil
 		}
 	}
-	if peer.ID == n.id {
+	// Records outlive promotion, so a node that already knows this member as a
+	// voter at the same address (for example one bootstrapped after the
+	// promotion) is seeing history: keep the record, leave the role alone.
+	historical := (peer.ID == n.id && n.selfRole == MemberVoter) ||
+		(peer.ID != n.id && n.peerRoles[peer.ID] == MemberVoter && n.peerAddresses[peer.ID] == peer.Address)
+	switch {
+	case historical:
+	case peer.ID == n.id:
 		if n.selfRole != MemberLearner {
 			return ErrMemberConflict
 		}
-	} else if err := n.checkLearnerLocked(peer); err != nil {
-		return err
+	default:
+		if err := n.checkLearnerLocked(peer); err != nil {
+			return err
+		}
 	}
 
 	membership := n.membershipLocked()
@@ -144,7 +153,7 @@ func (n *Node) applyLearnerLocked(record LearnerRecord) error {
 		}
 	}
 	n.learnerRecords = membership.LearnerRecords
-	if peer.ID == n.id {
+	if peer.ID == n.id || historical {
 		return nil
 	}
 	if n.peerAddresses[peer.ID] == "" {
