@@ -12,5 +12,6 @@
       "address": "localhost:8082"
     }
   ],
-  "data_dir": "data/node2"
+  "data_dir": "data/node2",
+  "snapshot_threshold": 1000
 }
