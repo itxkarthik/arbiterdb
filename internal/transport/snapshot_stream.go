@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"time"
 
 	"github.com/itxkarthik/arbiterdb/api"
 	"github.com/itxkarthik/arbiterdb/internal/raft"
@@ -20,6 +21,10 @@ const (
 	// path needs it whole anyway; spill to a .partial file if snapshots outgrow RAM.
 	maxStreamedSnapshotBytes int64 = 2 << 30
 )
+
+// snapshotStreamIdleTimeout drops a stream whose sender stops sending, so an
+// abandoned transfer frees its slot and buffer. A variable for tests.
+var snapshotStreamIdleTimeout = 10 * time.Second
 
 // streamSnapshot sends req in chunks. The final chunk carries the checksum and
 // the membership data; the follower installs only after verifying it.
@@ -63,10 +68,47 @@ func (s *RaftGRPCServer) InstallSnapshotStream(stream api.RaftService_InstallSna
 	if s.node == nil {
 		return status.Error(codes.FailedPrecondition, "Raft is not configured")
 	}
+	select {
+	case s.snapshotSlot <- struct{}{}:
+		defer func() { <-s.snapshotSlot }()
+	default:
+		return status.Error(codes.ResourceExhausted, "another snapshot transfer is in progress")
+	}
+
+	// Recv cannot be interrupted, so it runs in its own goroutine; returning
+	// from the handler ends the stream and that goroutine with it.
+	type received struct {
+		chunk *api.InstallSnapshotChunk
+		err   error
+	}
+	chunks := make(chan received)
+	go func() {
+		for {
+			chunk, err := stream.Recv()
+			select {
+			case chunks <- received{chunk, err}:
+			case <-stream.Context().Done():
+				return
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	idle := time.NewTimer(snapshotStreamIdleTimeout)
+	defer idle.Stop()
+
 	var first *api.InstallSnapshotChunk
 	var data []byte
 	for {
-		chunk, err := stream.Recv()
+		var next received
+		select {
+		case next = <-chunks:
+		case <-idle.C:
+			return status.Error(codes.DeadlineExceeded, "snapshot stream went idle")
+		}
+		idle.Reset(snapshotStreamIdleTimeout)
+		chunk, err := next.chunk, next.err
 		if errors.Is(err, io.EOF) {
 			return status.Error(codes.InvalidArgument, "snapshot stream ended before its final chunk")
 		}

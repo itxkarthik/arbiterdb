@@ -73,7 +73,9 @@ func (n *Node) replicateRound(ctx context.Context, peer string) {
 		if snapshotReq, snapshotTransport, term, ok := n.buildInstallSnapshotRequest(peer); ok {
 			// Allow one more second per MiB, so a large snapshot can finish.
 			rpcCtx, cancel := context.WithTimeout(ctx, snapshotRPCTimeout+time.Duration(len(snapshotReq.Data)>>20)*time.Second)
+			stopHeartbeats := n.heartbeatDuringSnapshot(rpcCtx, peer, peerAddress, term)
 			response, err := snapshotTransport.InstallSnapshot(rpcCtx, peerAddress, snapshotReq)
+			stopHeartbeats()
 			cancel()
 			if err != nil {
 				n.recordReplicationFailure(peer, "install_snapshot", err)
@@ -105,6 +107,47 @@ func (n *Node) replicateRound(ctx context.Context, peer string) {
 			return
 		}
 	}
+}
+
+// heartbeatDuringSnapshot keeps sending empty AppendEntries to peer while a
+// snapshot transfer holds its replicator. Without them CheckQuorum would not
+// hear from the peer for the whole transfer and could depose a leader that
+// still reaches a majority. PrevLogIndex 0 and LeaderCommit 0 match any log
+// and change nothing on the follower.
+func (n *Node) heartbeatDuringSnapshot(ctx context.Context, peer, address string, term uint64) (stop func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	go func() {
+		ticker := time.NewTicker(heartbeatInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+			n.mu.RLock()
+			transport := n.appendEntriesTransport
+			leading := n.state == StateLeader && n.currentTerm == term
+			n.mu.RUnlock()
+			if !leading || transport == nil {
+				return
+			}
+			rpcCtx, rpcCancel := context.WithTimeout(ctx, heartbeatRPCTimeout)
+			response, err := transport.AppendEntries(rpcCtx, address, AppendEntriesRequest{Term: term, LeaderID: n.id})
+			rpcCancel()
+			if err != nil {
+				continue
+			}
+			n.mu.Lock()
+			if response.Term > n.currentTerm {
+				_ = n.becomeFollowerLocked(response.Term)
+			} else if n.state == StateLeader && n.currentTerm == term && response.Term == term {
+				n.recordPeerContactLocked(peer)
+			}
+			n.mu.Unlock()
+		}
+	}()
+	return cancel
 }
 
 func (n *Node) recordReplicationFailure(peer, operation string, err error) {

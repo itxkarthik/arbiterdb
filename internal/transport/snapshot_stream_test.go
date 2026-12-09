@@ -152,3 +152,59 @@ func TestDamagedSnapshotStreamIsRejected(t *testing.T) {
 		})
 	}
 }
+
+// Only one snapshot stream runs at a time, and a stream whose sender goes
+// quiet is dropped, freeing the slot, so abandoned transfers cannot pile up
+// buffers (#20).
+func TestSnapshotStreamsAreLimitedAndExpire(t *testing.T) {
+	previous := snapshotStreamIdleTimeout
+	snapshotStreamIdleTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { snapshotStreamIdleTimeout = previous })
+	client, _, _, _ := snapshotFollower(t)
+	chunk := &api.InstallSnapshotChunk{Term: 1, LeaderId: "node1", LastIncludedIndex: 7, LastIncludedTerm: 1, Data: []byte("abc")}
+
+	abandoned, err := client.InstallSnapshotStream(streamContext(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := abandoned.Send(chunk); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(50 * time.Millisecond) // let the server take the slot
+
+	second, err := client.InstallSnapshotStream(streamContext(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := second.CloseAndRecv(); status.Code(err) != codes.ResourceExhausted {
+		t.Fatalf("second concurrent stream: error = %v, want ResourceExhausted", err)
+	}
+	if _, err := abandoned.CloseAndRecv(); err == nil {
+		t.Fatal("test setup: abandoned stream finished")
+	}
+
+	idle, err := client.InstallSnapshotStream(streamContext(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := idle.Send(chunk); err != nil {
+		t.Fatal(err)
+	}
+	// Do not close: the server must give up on its own.
+	recv := make(chan error, 1)
+	go func() {
+		_, err := idle.Header()
+		if err == nil {
+			err = idle.RecvMsg(new(api.InstallSnapshotResponse))
+		}
+		recv <- err
+	}()
+	select {
+	case err := <-recv:
+		if status.Code(err) != codes.DeadlineExceeded {
+			t.Fatalf("idle stream: error = %v, want DeadlineExceeded", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the server kept an idle snapshot stream open")
+	}
+}

@@ -294,3 +294,51 @@ func TestRestartKeepsMembershipChangesNewerThanSnapshot(t *testing.T) {
 		}
 	})
 }
+
+// A follower that receives a removal, a re-add of the same ID at a new
+// address and its promotion in one batch must apply all of them; judging the
+// removal by the not-yet-applied promotion used to skip it and halt the
+// follower on the conflicting re-add (#21).
+func TestFollowerAppliesRemovalBeforeLaterReaddAndPromotion(t *testing.T) {
+	cluster := newTestCluster(t, "node1", "node2", "node3")
+	follower := cluster.Node("node2")
+	configuration := func(kind CommandType, c VoterConfiguration) Command {
+		command, err := configurationCommand(kind, c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return command
+	}
+	all, kept := []string{"node1", "node2", "node3"}, []string{"node1", "node2"}
+	commands := []Command{
+		{Type: CommandNoop},
+		configuration(CommandBeginJointConfiguration, VoterConfiguration{Joint: true, OldVoters: all, NewVoters: kept}),
+		configuration(CommandFinalizeConfiguration, VoterConfiguration{OldVoters: kept}),
+		{Type: CommandRemoveMember, Key: "node3"},
+		{Type: CommandAddLearner, Key: "node3", Value: "127.0.0.1:19333"},
+		configuration(CommandBeginJointConfiguration, VoterConfiguration{Joint: true, OldVoters: kept, NewVoters: all}),
+		configuration(CommandFinalizeConfiguration, VoterConfiguration{OldVoters: all}),
+	}
+	entries := make([]LogEntry, len(commands))
+	for i, command := range commands {
+		entries[i] = LogEntry{Index: uint64(i + 1), Term: 1, Command: command}
+	}
+	// The first removal step is applied; the rest arrives in one batch, so the
+	// promotion's Begin is in the log before the removal is applied.
+	if resp := follower.HandleAppendEntries(AppendEntriesRequest{Term: 1, LeaderID: "node1", LeaderCommit: 3, Entries: entries[:3]}); !resp.Success {
+		t.Fatal("follower rejected the removal's configuration entries")
+	}
+	waitForApplied(t, follower, 3)
+	if resp := follower.HandleAppendEntries(AppendEntriesRequest{Term: 1, LeaderID: "node1", PrevLogIndex: 3, PrevLogTerm: 1, LeaderCommit: uint64(len(entries)), Entries: entries[3:]}); !resp.Success {
+		t.Fatal("follower rejected the batch")
+	}
+	waitForApplied(t, follower, uint64(len(entries)))
+	if err := follower.LastApplyError(); err != nil {
+		t.Fatalf("apply error: %v", err)
+	}
+	for _, peer := range follower.PeerDirectory() {
+		if peer.ID == "node3" && peer.Address != "127.0.0.1:19333" {
+			t.Fatalf("node3 address = %s, want the re-added address", peer.Address)
+		}
+	}
+}
