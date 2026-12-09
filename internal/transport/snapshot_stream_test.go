@@ -215,3 +215,31 @@ func TestSnapshotStreamsAreLimitedAndExpire(t *testing.T) {
 		t.Fatal("the server kept an idle snapshot stream open")
 	}
 }
+
+// A sender that cancels mid-transfer frees the slot at once, so the leader's
+// retry is not refused until the idle timeout (#20).
+func TestCanceledSnapshotStreamReleasesSlot(t *testing.T) {
+	client, _, _, _, server := snapshotFollower(t)
+	chunk := &api.InstallSnapshotChunk{Term: 1, LeaderId: "node1", LastIncludedIndex: 7, LastIncludedTerm: 1, Data: []byte("abc")}
+	waitForSlot := func(held bool) {
+		t.Helper()
+		for deadline := time.Now().Add(2 * time.Second); (len(server.snapshotSlot) == 1) != held; time.Sleep(time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("slot held = %t, want %t (idle timeout is %s)", !held, held, snapshotStreamIdleTimeout)
+			}
+		}
+	}
+	for range 20 { // the lost-error path depends on a random select, so repeat
+		ctx, cancel := context.WithCancel(t.Context())
+		stream, err := client.InstallSnapshotStream(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := stream.Send(chunk); err != nil {
+			t.Fatal(err)
+		}
+		waitForSlot(true)
+		cancel()
+		waitForSlot(false)
+	}
+}

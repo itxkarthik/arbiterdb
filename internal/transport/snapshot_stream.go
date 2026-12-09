@@ -106,6 +106,10 @@ func (s *RaftGRPCServer) InstallSnapshotStream(stream api.RaftService_InstallSna
 		case next = <-chunks:
 		case <-idle.C:
 			return status.Error(codes.DeadlineExceeded, "snapshot stream went idle")
+		case <-stream.Context().Done():
+			// The receive goroutine may exit on cancellation without passing
+			// its error on; release the slot now, not at the idle timeout.
+			return status.FromContextError(stream.Context().Err()).Err()
 		}
 		idle.Reset(snapshotStreamIdleTimeout)
 		chunk, err := next.chunk, next.err
