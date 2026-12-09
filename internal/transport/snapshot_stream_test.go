@@ -20,7 +20,7 @@ import (
 // snapshotFollower serves a follower whose gRPC server keeps the default 4 MiB
 // message limit, so only a chunked transfer can deliver a large snapshot. It
 // returns a client and the channel on which installed snapshots arrive.
-func snapshotFollower(t *testing.T) (api.RaftServiceClient, *GRPCRaftTransport, <-chan raft.SnapshotApplyMsg, *snapshot.FileStore) {
+func snapshotFollower(t *testing.T) (api.RaftServiceClient, *GRPCRaftTransport, <-chan raft.SnapshotApplyMsg, *snapshot.FileStore, *RaftGRPCServer) {
 	t.Helper()
 	follower := newTestRaftNode(t, "node2", []string{"node1", "node3"})
 	store, err := snapshot.NewFileStore(t.TempDir())
@@ -40,7 +40,8 @@ func snapshotFollower(t *testing.T) (api.RaftServiceClient, *GRPCRaftTransport, 
 
 	listener := bufconn.Listen(raftTestBufferSize)
 	server := grpc.NewServer() // default 4 MiB receive limit
-	api.RegisterRaftServiceServer(server, NewRaftGRPCServer(follower))
+	raftServer := NewRaftGRPCServer(follower)
+	api.RegisterRaftServiceServer(server, raftServer)
 	go func() { _ = server.Serve(listener) }()
 	t.Cleanup(server.Stop)
 
@@ -52,7 +53,7 @@ func snapshotFollower(t *testing.T) (api.RaftServiceClient, *GRPCRaftTransport, 
 	t.Cleanup(func() { _ = conn.Close() })
 	raftTransport := NewGRPCRaftTransport(dial, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	t.Cleanup(func() { _ = raftTransport.Close() })
-	return api.NewRaftServiceClient(conn), raftTransport, installed, store
+	return api.NewRaftServiceClient(conn), raftTransport, installed, store, raftServer
 }
 
 func streamContext(t *testing.T) context.Context {
@@ -64,7 +65,7 @@ func streamContext(t *testing.T) context.Context {
 
 // A snapshot far over the 4 MiB message limit installs in chunks (#20).
 func TestLargeSnapshotStreamsInChunks(t *testing.T) {
-	_, raftTransport, installed, store := snapshotFollower(t)
+	_, raftTransport, installed, store, _ := snapshotFollower(t)
 	data := bytes.Repeat([]byte("0123456789abcdef"), (50<<20)/16)
 
 	response, err := raftTransport.InstallSnapshot(streamContext(t), "passthrough:///node2", raft.InstallSnapshotRequest{
@@ -95,7 +96,7 @@ func TestLargeSnapshotStreamsInChunks(t *testing.T) {
 
 // The single-message fallback carries the peer list too (#21).
 func TestUnarySnapshotCarriesPeers(t *testing.T) {
-	client, _, _, store := snapshotFollower(t)
+	client, _, _, store, _ := snapshotFollower(t)
 	if _, err := client.InstallSnapshot(streamContext(t), &api.InstallSnapshotRequest{
 		Term: 1, LeaderId: "node1", LastIncludedIndex: 7, LastIncludedTerm: 1, Data: []byte("state"), Peers: []byte(`["node1"]`),
 	}); err != nil {
@@ -113,7 +114,7 @@ func TestUnarySnapshotCarriesPeers(t *testing.T) {
 // A changed byte, a gap, or a stream cut off before its final chunk is
 // rejected without installing anything, so the previous snapshot stays (#20).
 func TestDamagedSnapshotStreamIsRejected(t *testing.T) {
-	client, _, installed, _ := snapshotFollower(t)
+	client, _, installed, _, _ := snapshotFollower(t)
 	header := func(offset uint64, data string) *api.InstallSnapshotChunk {
 		return &api.InstallSnapshotChunk{Term: 1, LeaderId: "node1", LastIncludedIndex: 7, LastIncludedTerm: 1, Offset: offset, Data: []byte(data)}
 	}
@@ -158,9 +159,10 @@ func TestDamagedSnapshotStreamIsRejected(t *testing.T) {
 // buffers (#20).
 func TestSnapshotStreamsAreLimitedAndExpire(t *testing.T) {
 	previous := snapshotStreamIdleTimeout
-	snapshotStreamIdleTimeout = 300 * time.Millisecond
+	// Long enough that the first stream cannot go idle before the second is refused.
+	snapshotStreamIdleTimeout = 2 * time.Second
 	t.Cleanup(func() { snapshotStreamIdleTimeout = previous })
-	client, _, _, _ := snapshotFollower(t)
+	client, _, _, _, server := snapshotFollower(t)
 	chunk := &api.InstallSnapshotChunk{Term: 1, LeaderId: "node1", LastIncludedIndex: 7, LastIncludedTerm: 1, Data: []byte("abc")}
 
 	abandoned, err := client.InstallSnapshotStream(streamContext(t))
@@ -170,7 +172,12 @@ func TestSnapshotStreamsAreLimitedAndExpire(t *testing.T) {
 	if err := abandoned.Send(chunk); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(50 * time.Millisecond) // let the server take the slot
+	// Wait until the server holds the slot for this stream.
+	for deadline := time.Now().Add(5 * time.Second); len(server.snapshotSlot) == 0; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the first stream never took the slot")
+		}
+	}
 
 	second, err := client.InstallSnapshotStream(streamContext(t))
 	if err != nil {
