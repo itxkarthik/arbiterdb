@@ -50,7 +50,8 @@ func run() error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	if *tokenFlag != "" {
+	// The client port is plaintext, so KV calls must never carry the token.
+	if *tokenFlag != "" && isAdminCommand(args[0]) {
 		ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+*tokenFlag)
 	}
 
@@ -283,4 +284,13 @@ func formatRPCError(err error) error {
 	}
 
 	return fmt.Errorf("RPC failed: %s: %s", grpcStatus.Code(), grpcStatus.Message())
+}
+
+// isAdminCommand reports whether command is served by the admin service.
+func isAdminCommand(command string) bool {
+	switch strings.ToUpper(command) {
+	case "MEMBERS", "ADD-LEARNER", "WAIT-LEARNER", "PROMOTE-LEARNER", "REMOVE-MEMBER":
+		return true
+	}
+	return false
 }

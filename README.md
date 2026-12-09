@@ -366,7 +366,7 @@ By default a node serves client, Raft and admin RPCs on `address`. Optional fiel
 
 - `raft_address`: peers replicate here. With `tls`, this port requires TLS 1.3 and a client certificate signed by `ca_file`; every node uses its certificate both to serve and to dial. Each certificate must name the host peers dial (for example an IP SAN of 127.0.0.1). `tls` requires a separate `raft_address`, because KV clients have no certificate.
 - `admin_address`: the admin service moves here. Not-leader redirects from it name the leader's admin address; KV redirects always name client addresses.
-- `admin_token`: every admin RPC must carry `authorization: Bearer <token>`, or it fails with `Unauthenticated`. The CLI sends `--token`, which defaults to `$ARBITERDB_ADMIN_TOKEN`. The admin and client ports are plaintext, so keep the admin port on a trusted network.
+- `admin_token`: every admin RPC must carry `authorization: Bearer <token>`, or it fails with `Unauthenticated`. Admin commands in the CLI send `--token`, which defaults to `$ARBITERDB_ADMIN_TOKEN`; KV commands never send it. The admin and client ports are plaintext, so keep the admin port on a trusted network.
 
 With split listeners, point admin commands at admin addresses (`--nodes localhost:6080,...`) and give `add-learner` the new node's Raft address. A learner added at runtime redirects clients to that Raft address until it appears with its client address in the other nodes' configs.
 

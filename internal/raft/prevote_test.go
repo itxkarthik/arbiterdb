@@ -1,9 +1,13 @@
 package raft
 
 import (
+	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/itxkarthik/arbiterdb/internal/snapshot"
 )
 
 // fakeClock is a settable clock for PreVote and CheckQuorum tests.
@@ -104,5 +108,94 @@ func TestCheckQuorumStepsDownWithoutMajority(t *testing.T) {
 	}
 	if leader.Metrics().CheckQuorumStepDowns != 1 {
 		t.Fatalf("CheckQuorumStepDowns = %d, want 1", leader.Metrics().CheckQuorumStepDowns)
+	}
+}
+
+// heartbeatDuringPreVote grants every pre-vote, but first delivers a heartbeat
+// from the current leader to the candidate, as if one arrived mid-round.
+type heartbeatDuringPreVote struct{ candidate *Node }
+
+func (h heartbeatDuringPreVote) RequestVote(_ context.Context, _ string, req RequestVoteRequest) (RequestVoteResponse, error) {
+	if req.PreVote {
+		h.candidate.HandleAppendEntries(AppendEntriesRequest{Term: req.Term - 1, LeaderID: "node1"})
+	}
+	return RequestVoteResponse{Term: req.Term - 1, VoteGranted: true}, nil
+}
+
+// A heartbeat that arrives while the pre-vote round is running means the
+// leader is alive, so a won pre-vote must not start a real election (#22).
+func TestHeartbeatDuringPreVoteCancelsElection(t *testing.T) {
+	node := newTestNode(t, "node2", []string{"node1", "node3"})
+	node.mu.Lock()
+	node.currentTerm = 1
+	node.voteTransport = heartbeatDuringPreVote{candidate: node}
+	node.mu.Unlock()
+
+	node.runElection(t.Context())
+	if node.CurrentTerm() != 1 || node.State() != StateFollower {
+		t.Fatalf("term=%d state=%s after a heartbeat during pre-vote, want term 1 follower", node.CurrentTerm(), node.State())
+	}
+}
+
+// slowSnapshotTransport answers node2's heartbeats, fails node3 and holds
+// every snapshot transfer until release is closed.
+type slowSnapshotTransport struct {
+	release chan struct{}
+}
+
+func (slowSnapshotTransport) RequestVote(context.Context, string, RequestVoteRequest) (RequestVoteResponse, error) {
+	return RequestVoteResponse{}, errors.New("unused")
+}
+
+func (slowSnapshotTransport) AppendEntries(_ context.Context, peer string, req AppendEntriesRequest) (AppendEntriesResponse, error) {
+	if peer == "node2" {
+		return AppendEntriesResponse{Term: req.Term, Success: true}, nil
+	}
+	return AppendEntriesResponse{}, errors.New("node3 is down")
+}
+
+func (s slowSnapshotTransport) InstallSnapshot(ctx context.Context, _ string, req InstallSnapshotRequest) (InstallSnapshotResponse, error) {
+	select {
+	case <-s.release:
+	case <-ctx.Done():
+		return InstallSnapshotResponse{}, ctx.Err()
+	}
+	return InstallSnapshotResponse{Term: req.Term}, nil
+}
+
+// A long snapshot transfer to the only reachable follower must not make the
+// leader step down for lack of a quorum (#22).
+func TestSnapshotTransferKeepsQuorumContact(t *testing.T) {
+	node := newTestNode(t, "node1", []string{"node2", "node3"})
+	store, err := snapshot.NewFileStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Save(snapshot.Snapshot{Metadata: snapshot.Metadata{LastIncludedIndex: 5, LastIncludedTerm: 1}, Data: []byte("state")}); err != nil {
+		t.Fatal(err)
+	}
+	transport := slowSnapshotTransport{release: make(chan struct{})}
+	node.SetSnapshotStore(store)
+	node.appendEntriesTransport = transport
+	node.mu.Lock()
+	node.currentTerm = 1
+	node.state = StateLeader
+	node.leaderSince = time.Now().Add(-time.Hour)
+	node.lastIncludedIndex, node.lastIncludedTerm = 5, 1
+	node.nextIndex["node2"] = 1
+	node.mu.Unlock()
+
+	done := make(chan struct{})
+	go func() {
+		node.replicateRound(t.Context(), "node2")
+		close(done)
+	}()
+	time.Sleep(checkQuorumWindow + 200*time.Millisecond)
+	node.checkQuorum()
+	state := node.State()
+	close(transport.release)
+	<-done
+	if state != StateLeader {
+		t.Fatalf("leader state = %s during a long snapshot transfer to a reachable follower, want leader", state)
 	}
 }

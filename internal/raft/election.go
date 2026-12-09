@@ -166,13 +166,16 @@ func (n *Node) becomeFollowerLocked(term uint64) error {
 }
 
 func (n *Node) runElection(ctx context.Context) {
+	n.mu.RLock()
+	contact := n.lastLeaderContact
+	n.mu.RUnlock()
 	checkedTerm, campaign := n.preVote(ctx)
 	if !campaign {
 		return
 	}
 	n.mu.Lock()
 	// A leader may have reached us, or the term moved, while pre-voting.
-	if n.currentTerm != checkedTerm || n.state == StateLeader {
+	if n.currentTerm != checkedTerm || n.state == StateLeader || !n.lastLeaderContact.Equal(contact) {
 		n.mu.Unlock()
 		return
 	}

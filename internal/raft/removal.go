@@ -101,7 +101,10 @@ func (n *Node) proposeFinalConfiguration(ctx context.Context, voters []string) e
 // the same entries in order, so skipping a still-voting or unknown member is
 // the same decision everywhere.
 func (n *Node) applyRemoveMemberLocked(id string, index uint64) error {
-	if configurationContains(n.voterConfiguration, id) || configurationContains(n.committedVoterConfiguration, id) {
+	// The committed set reflects exactly the entries applied before this one;
+	// the active set can include later, unapplied entries (a re-add and
+	// promotion of the same ID) and would wrongly skip this removal.
+	if configurationContains(n.committedVoterConfiguration, id) {
 		n.logEventLocked("remove_member_skipped", "member=%s index=%d reason=voter", id, index)
 		return nil
 	}

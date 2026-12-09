@@ -13,11 +13,15 @@ type RaftGRPCServer struct {
 	api.UnimplementedRaftServiceServer
 
 	node *raft.Node
+	// snapshotSlot admits one snapshot stream at a time, so open transfers
+	// cannot hold more than one snapshot's worth of memory.
+	snapshotSlot chan struct{}
 }
 
 func NewRaftGRPCServer(node *raft.Node) *RaftGRPCServer {
 	return &RaftGRPCServer{
-		node: node,
+		node:         node,
+		snapshotSlot: make(chan struct{}, 1),
 	}
 }
 

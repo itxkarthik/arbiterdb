@@ -50,3 +50,16 @@ func TestValidateLearnerCommands(t *testing.T) {
 		}
 	}
 }
+
+// The admin token goes only with admin commands: the client port is
+// plaintext, so KV traffic must not carry it (#23).
+func TestOnlyAdminCommandsCarryTheToken(t *testing.T) {
+	for command, admin := range map[string]bool{
+		"get": false, "PUT": false, "DELETE": false, "STATUS": false,
+		"members": true, "ADD-LEARNER": true, "WAIT-LEARNER": true, "PROMOTE-LEARNER": true, "remove-member": true,
+	} {
+		if got := isAdminCommand(command); got != admin {
+			t.Errorf("isAdminCommand(%q) = %t, want %t", command, got, admin)
+		}
+	}
+}
