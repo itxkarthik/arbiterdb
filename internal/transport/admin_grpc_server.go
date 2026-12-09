@@ -16,10 +16,28 @@ type AdminGRPCServer struct {
 	api.UnimplementedAdminServiceServer
 
 	node *raft.Node
+	// adminAddresses maps node IDs to admin addresses, so a not-leader hint
+	// points at the leader's admin port rather than its client port.
+	adminAddresses map[string]string
 }
 
 func NewAdminGRPCServer(node *raft.Node) *AdminGRPCServer {
 	return &AdminGRPCServer{node: node}
+}
+
+// SetAdminAddresses must be called before serving.
+func (s *AdminGRPCServer) SetAdminAddresses(addresses map[string]string) {
+	s.adminAddresses = addresses
+}
+
+func (s *AdminGRPCServer) proposalStatus(ctx context.Context, err error) error {
+	var notLeader *raft.NotLeaderError
+	if errors.As(err, &notLeader) && s.adminAddresses[notLeader.LeaderID] != "" {
+		hint := *notLeader
+		hint.LeaderAddress = s.adminAddresses[notLeader.LeaderID]
+		err = &hint
+	}
+	return raftProposalStatus(ctx, err)
 }
 
 func (s *AdminGRPCServer) ListMembers(_ context.Context, req *api.ListMembersRequest) (*api.ListMembersResponse, error) {
@@ -75,7 +93,7 @@ func (s *AdminGRPCServer) WaitLearner(ctx context.Context, req *api.WaitLearnerR
 	case errors.Is(err, raft.ErrInvalidMember):
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	default:
-		return nil, raftProposalStatus(ctx, err)
+		return nil, s.proposalStatus(ctx, err)
 	}
 }
 
@@ -99,11 +117,35 @@ func (s *AdminGRPCServer) PromoteLearner(ctx context.Context, req *api.PromoteLe
 	case errors.Is(err, raft.ErrConfigurationInProgress), errors.Is(err, raft.ErrLeadershipLost), errors.Is(err, raft.ErrNotLeader):
 		var notLeader *raft.NotLeaderError
 		if errors.As(err, &notLeader) {
-			return nil, raftProposalStatus(ctx, notLeader)
+			return nil, s.proposalStatus(ctx, notLeader)
 		}
 		return nil, status.Error(codes.Aborted, err.Error())
 	default:
-		return nil, raftProposalStatus(ctx, err)
+		return nil, s.proposalStatus(ctx, err)
+	}
+}
+
+func (s *AdminGRPCServer) RemoveMember(ctx context.Context, req *api.RemoveMemberRequest) (*api.RemoveMemberResponse, error) {
+	if req == nil || strings.TrimSpace(req.GetId()) == "" {
+		return nil, status.Error(codes.InvalidArgument, "member ID cannot be empty")
+	}
+	if s.node == nil {
+		return nil, status.Error(codes.FailedPrecondition, "Raft node is not configured")
+	}
+	err := s.node.RemoveMember(ctx, req.GetId())
+	switch {
+	case err == nil:
+		return &api.RemoveMemberResponse{Success: true}, nil
+	case errors.Is(err, raft.ErrInvalidMember):
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	case errors.Is(err, raft.ErrMemberNotFound):
+		return nil, status.Error(codes.NotFound, err.Error())
+	case errors.Is(err, raft.ErrConfigurationInProgress):
+		return nil, status.Error(codes.Aborted, err.Error())
+	default:
+		// Includes the not-leader error a leader returns after removing itself,
+		// which sends the client to the new leader to finish the removal.
+		return nil, s.proposalStatus(ctx, err)
 	}
 }
 
@@ -122,7 +164,7 @@ func (s *AdminGRPCServer) AddLearner(ctx context.Context, req *api.AddLearnerReq
 		return nil, status.Error(codes.FailedPrecondition, "Raft node is not configured")
 	}
 	if s.node.State() != raft.StateLeader {
-		return nil, raftProposalStatus(ctx, s.node.NotLeaderError())
+		return nil, s.proposalStatus(ctx, s.node.NotLeaderError())
 	}
 
 	err = s.node.AddLearner(ctx, raft.Peer{
@@ -137,7 +179,7 @@ func (s *AdminGRPCServer) AddLearner(ctx context.Context, req *api.AddLearnerReq
 		return nil, status.Error(codes.AlreadyExists, err.Error())
 	}
 	if err != nil {
-		return nil, raftProposalStatus(ctx, err)
+		return nil, s.proposalStatus(ctx, err)
 	}
 	return &api.AddLearnerResponse{Success: true}, nil
 }

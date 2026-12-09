@@ -292,3 +292,32 @@ func TestFailedHardStatePersistenceDoesNotStartElection(t *testing.T) {
 		t.Fatalf("node changed despite failed persistence: term=%d vote=%q state=%s", node.CurrentTerm(), node.VotedFor(), node.State())
 	}
 }
+
+// AppendLog keeps the log file open (#15); SaveLog atomically replaces the
+// file, so later appends must land in the new file, not the replaced one.
+func TestFileStorageAppendAfterRewriteLandsInTheLiveFile(t *testing.T) {
+	storage, err := NewFileStorage(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer storage.Close()
+	entry := func(index uint64) LogEntry {
+		return LogEntry{Index: index, Term: 1, Command: Command{Type: CommandNoop}}
+	}
+	if err := storage.AppendLog([]LogEntry{entry(1), entry(2)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := storage.SaveLog([]LogEntry{entry(2)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := storage.AppendLog([]LogEntry{entry(3)}); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := storage.LoadLog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loaded) != 2 || loaded[0].Index != 2 || loaded[1].Index != 3 {
+		t.Fatalf("log after rewrite and append = %+v, want indexes [2 3]", loaded)
+	}
+}

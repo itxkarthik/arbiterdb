@@ -60,3 +60,34 @@ func TestAppendEmptyRecord(t *testing.T) {
 		t.Fatal("expected error for empty WAL record")
 	}
 }
+
+// Append keeps its file open (#15). Rewrite and torn-tail repair replace or
+// truncate the file, so a stale handle must not swallow later appends.
+func TestAppendAfterRewriteAndRepairLandsInTheLiveFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "wal.log")
+	w := NewWAL(path)
+	defer w.Close()
+	for _, record := range []string{"a", "b"} {
+		if err := w.Append(record); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Rewrite([]string{"b"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Append("c"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := w.Replay(); err != nil || len(got) != 2 || got[0] != "b" || got[1] != "c" {
+		t.Fatalf("after rewrite = %v, %v; want [b c]", got, err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Append("d"); err != nil { // reopens after Close
+		t.Fatal(err)
+	}
+	if got, _ := w.Replay(); len(got) != 3 || got[2] != "d" {
+		t.Fatalf("after reopen = %v; want [b c d]", got)
+	}
+}

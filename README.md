@@ -15,7 +15,11 @@ The repository runs as a real three-node local cluster and continues accepting w
 - Client leader discovery, redirect handling, connection reuse, and bounded retries
 - Stable request IDs and state-machine deduplication across retries and restarts
 - Local snapshots and Raft log compaction
-- `InstallSnapshot` catch-up for followers behind the compacted log
+- `InstallSnapshot` catch-up for followers behind the compacted log, streamed in 1 MiB chunks with a SHA-256 checksum
+- Linearizable reads through ReadIndex
+- PreVote and CheckQuorum, so a partitioned node cannot disrupt a healthy leader
+- Member removal through joint consensus
+- Separate client, Raft and admin listeners, mutual TLS between peers, and an admin bearer token
 - Snapshot-safe preservation of request deduplication state
 - Cluster status command
 - Race-tested unit and in-process cluster tests
@@ -182,7 +186,9 @@ A request ID is remembered for 100,000 Raft log entries after it is applied. The
 
 **Upgrading from a version without the window:** older snapshots stored request IDs without the index at which they were applied. A node restored from such a snapshot dates those IDs at the snapshot index, while a node rebuilt from its WAL keeps the original index, and later snapshots preserve both dates. Do not reuse a request ID applied before the upgrade until the log is more than 100,000 entries past the newest snapshot written by the old version.
 
-`GET` is routed to the node currently believed to be leader. ArbiterDB does **not yet implement Raft ReadIndex or a quorum-confirmed read barrier**, so the current read path should not be described as fully linearizable during every possible partition or leadership transition.
+`GET` is linearizable. The leader records its commit index, confirms it is still leader with a round of heartbeats acknowledged by a majority, waits until that index is applied, and then reads. A leader that has not yet committed an entry from its own term answers `Unavailable` until its start-of-term no-op commits; a deposed leader answers with a not-leader redirect.
+
+Elections use PreVote: a node first asks whether it could win without raising its term, so a node returning from a partition cannot force a healthy leader to step down. With CheckQuorum, a leader that has not heard from a majority within an election timeout steps down.
 
 ## Testing
 
@@ -231,6 +237,7 @@ raft elections and local leader transitions
 client proposals and proposal failures
 received AppendEntries RPCs
 outbound replication RPC failures
+CheckQuorum step-downs (arbiterdb_raft_check_quorum_step_downs_total)
 created and installed snapshots
 installed snapshot bytes
 ```
@@ -335,20 +342,42 @@ Registration is a replicated command committed by the existing voter quorum, not
 
 `wait-learner node4 --timeout 30s` routes initial follower redirects to the leader, captures a **fixed** commit-index target, and waits for a current-term acknowledgement at or beyond that target. It prints the learner ID, term, target index, and acknowledged match index. The positive `--timeout` sets the overall CLI deadline, including connection setup and initial redirects (default 30s, not the usual 3s). Once the leader starts the wait, it is bounded by the earlier of the remaining caller deadline and the server's independent 30s cap. Values above 30s are accepted but **do not extend the server wait cap** or restart an expired wait; values below 30s shorten the overall command deadline. Cancellation and expiry return `Canceled` and `DeadlineExceeded`. A leadership change during the wait returns `Aborted`; neither that response nor `Unavailable` is transparently retried, so a new invocation is an explicit new observation that may choose a different target. Missing members return `NotFound`, non-learners `FailedPrecondition`, and malformed IDs `InvalidArgument`.
 
-A successful wait is **not itself voter promotion**, proof of state-machine application, or permanent readiness: later writes may immediately put the learner behind again. `promote-learner node4 --timeout 30s` performs the voter change through a committed joint configuration, requiring majorities of both old and new voter sets for elections and commits. The learner must be caught up through the current committed prefix and acknowledge the joint configuration in the current leader term before the final stable configuration is proposed. Repeating promotion after it is already complete is idempotent; retrying while a matching joint transition is in progress resumes that transition. A leadership change aborts the current promotion attempt; rerun the command against the cluster to resume safely. Promotion does not add a node's process or data directory automatically. Member removal and general voter-set replacement are not exposed. The original cluster scripts only manage node1–node3; stop node4 separately and retain its data directory for recovery.
+A successful wait is **not itself voter promotion**, proof of state-machine application, or permanent readiness: later writes may immediately put the learner behind again. `promote-learner node4 --timeout 30s` performs the voter change through a committed joint configuration, requiring majorities of both old and new voter sets for elections and commits. The learner must be caught up through the current committed prefix and acknowledge the joint configuration in the current leader term before the final stable configuration is proposed. Repeating promotion after it is already complete is idempotent; retrying while a matching joint transition is in progress resumes that transition. A leadership change aborts the current promotion attempt; rerun the command against the cluster to resume safely. Promotion does not add a node's process or data directory automatically. The original cluster scripts only manage node1–node3; stop node4 separately and retain its data directory for recovery.
 
-The administrative service currently shares the unauthenticated gRPC listener. Use it only on a trusted local/private network.
+`remove-member node4 --timeout 30s` removes a voter through a joint configuration (old and new voter sets must both agree), then drops the node from every peer list; a learner is dropped directly. A leader removing itself steps down once the new voter set commits and the command returns a not-leader error: rerun it, and the new leader finishes the removal. The last voter cannot be removed. Stop the removed process afterwards; it can no longer win an election.
+
+## Separate listeners, TLS and admin token
+
+By default a node serves client, Raft and admin RPCs on `address`. Optional fields move them apart and secure them:
+
+```json
+{
+  "node_id": "node1",
+  "address": "localhost:8080",
+  "raft_address": "localhost:7080",
+  "admin_address": "localhost:6080",
+  "admin_token": "change-me",
+  "tls": {"cert_file": "certs/node1.pem", "key_file": "certs/node1-key.pem", "ca_file": "certs/ca.pem"},
+  "peers": [
+    {"id": "node2", "address": "localhost:8081", "raft_address": "localhost:7081", "admin_address": "localhost:6081"}
+  ]
+}
+```
+
+- `raft_address`: peers replicate here. With `tls`, this port requires TLS 1.3 and a client certificate signed by `ca_file`; every node uses its certificate both to serve and to dial. Each certificate must name the host peers dial (for example an IP SAN of 127.0.0.1). `tls` requires a separate `raft_address`, because KV clients have no certificate.
+- `admin_address`: the admin service moves here. Not-leader redirects from it name the leader's admin address; KV redirects always name client addresses.
+- `admin_token`: every admin RPC must carry `authorization: Bearer <token>`, or it fails with `Unauthenticated`. The CLI sends `--token`, which defaults to `$ARBITERDB_ADMIN_TOKEN`. The admin and client ports are plaintext, so keep the admin port on a trusted network.
+
+With split listeners, point admin commands at admin addresses (`--nodes localhost:6080,...`) and give `add-learner` the new node's Raft address. A learner added at runtime redirects clients to that Raft address until it appears with its client address in the other nodes' configs.
 
 ## Current limitations
 
 ArbiterDB is a systems-learning project, not a production database. Current limitations include:
 
-- dynamic voter addition is supported through learner promotion and joint consensus; member removal and general voter-set replacement are not exposed;
-- unary whole-snapshot transfer rather than chunked streaming;
-- no snapshot checksum, compression, or resume support;
-- no ReadIndex-based linearizable read implementation;
-- one shared gRPC address per node for client and Raft traffic;
-- no authentication, TLS configuration, authorization, quotas, or multi-tenancy;
+- voters change one at a time (promote a learner, remove a member); replacing several voters in one configuration change is not exposed;
+- a follower assembles a streamed snapshot in memory before installing it, and an interrupted transfer starts over (no compression or resume);
+- TLS covers only peer traffic; client and admin ports are plaintext, and the admin token is a single shared secret with no per-user authorization;
+- no quotas or multi-tenancy;
 - no cross-file transactional storage layer for snapshot, log, and metadata updates.
 
 Dynamic membership is represented by committed Raft configuration log entries. Do not manually edit the peer list to change voters.
@@ -356,10 +385,8 @@ Dynamic membership is represented by committed Raft configuration log entries. D
 ## Roadmap
 
 - Fault-injection and multi-process integration testing
-- Voter removal and general joint-consensus configuration replacement
-- Chunked snapshot transfer with checksums
-- ReadIndex-based linearizable reads
-- TLS and administrative API separation
+- General joint-consensus configuration replacement
+- TLS for client and admin ports
 - CI workflows and release automation
 
 ## Repository layout

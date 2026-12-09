@@ -11,13 +11,14 @@ import (
 	"github.com/itxkarthik/arbiterdb/api"
 	"github.com/itxkarthik/arbiterdb/internal/raft"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
 )
 
 // MaxRaftMessageBytes bounds Raft RPCs on both client and server; gRPC's 4 MiB
-// default rejects large snapshots and catch-up batches.
-// shortcut: whole snapshots still travel in one message; replace with chunked
-// transfer (#20) once snapshots can exceed this.
+// default rejects large catch-up batches. Snapshots stream in chunks, so only
+// the single-message fallback for peers without streaming is bound by it.
 const MaxRaftMessageBytes = 64 << 20
 
 type GRPCRaftTransport struct {
@@ -58,6 +59,7 @@ func (t *GRPCRaftTransport) RequestVote(ctx context.Context, peer string, req ra
 		CandidateId:  req.CandidateID,
 		LastLogIndex: req.LastLogIndex,
 		LastLogTerm:  req.LastLogTerm,
+		PreVote:      req.PreVote,
 	})
 	if err != nil {
 		return raft.RequestVoteResponse{}, fmt.Errorf(
@@ -133,7 +135,15 @@ func (t *GRPCRaftTransport) InstallSnapshot(ctx context.Context, peer string, re
 		return raft.InstallSnapshotResponse{}, err
 	}
 
-	resp, err := client.InstallSnapshot(ctx, &api.InstallSnapshotRequest{
+	resp, err := streamSnapshot(ctx, client, req)
+	if status.Code(err) != codes.Unimplemented {
+		if err != nil {
+			return raft.InstallSnapshotResponse{}, fmt.Errorf("stream snapshot to peer %q: %w", peer, err)
+		}
+		return raft.InstallSnapshotResponse{Term: resp.GetTerm()}, nil
+	}
+	// A peer without the streaming RPC still accepts one whole message.
+	resp, err = client.InstallSnapshot(ctx, &api.InstallSnapshotRequest{
 		Term:               req.Term,
 		LeaderId:           req.LeaderID,
 		LastIncludedIndex:  req.LastIncludedIndex,
@@ -141,6 +151,7 @@ func (t *GRPCRaftTransport) InstallSnapshot(ctx context.Context, peer string, re
 		Data:               append([]byte(nil), req.Data...),
 		LearnerRecords:     append([]byte(nil), req.LearnerRecords...),
 		VoterConfiguration: append([]byte(nil), req.VoterConfiguration...),
+		Peers:              append([]byte(nil), req.Peers...),
 	})
 	if err != nil {
 		return raft.InstallSnapshotResponse{}, fmt.Errorf("install snapshot on peer %q: %w", peer, err)

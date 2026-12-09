@@ -19,7 +19,7 @@ func TestAddLearnerReplicatesAndIsIdempotent(t *testing.T) {
 	leader.replicateToAll(ctx)
 	for _, id := range []string{"node1", "node2", "node3"} {
 		node := cluster.Node(id)
-		waitForApplied(t, node, 1)
+		waitForApplied(t, node, 2) // the leader no-op, then the learner
 		members := node.PeerDirectory()
 		found := false
 		for _, member := range members {

@@ -30,6 +30,25 @@ func (c *ClusterClient) PromoteLearner(ctx context.Context, id string) error {
 	})
 }
 
+// RemoveMember routes a removal through the leader. When the leader removes
+// itself it steps down mid-way; the retry on the new leader finishes the job.
+func (c *ClusterClient) RemoveMember(ctx context.Context, id string) error {
+	return c.executeTarget(ctx, func(ctx context.Context, target string, options ...grpc.CallOption) error {
+		admin, err := c.adminForAddress(target)
+		if err != nil {
+			return err
+		}
+		response, err := admin.RemoveMember(ctx, &api.RemoveMemberRequest{Id: id}, options...)
+		if err != nil {
+			return err
+		}
+		if !response.GetSuccess() {
+			return status.Error(codes.Internal, "REMOVE-MEMBER operation failed")
+		}
+		return nil
+	})
+}
+
 func (c *ClusterClient) AddLearner(ctx context.Context, id, address string) error {
 	return c.executeTarget(ctx, func(ctx context.Context, target string, options ...grpc.CallOption) error {
 		admin, err := c.adminForAddress(target)

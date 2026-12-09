@@ -71,7 +71,8 @@ func (n *Node) replicateRound(ctx context.Context, peer string) {
 			return
 		}
 		if snapshotReq, snapshotTransport, term, ok := n.buildInstallSnapshotRequest(peer); ok {
-			rpcCtx, cancel := context.WithTimeout(ctx, snapshotRPCTimeout)
+			// Allow one more second per MiB, so a large snapshot can finish.
+			rpcCtx, cancel := context.WithTimeout(ctx, snapshotRPCTimeout+time.Duration(len(snapshotReq.Data)>>20)*time.Second)
 			response, err := snapshotTransport.InstallSnapshot(rpcCtx, peerAddress, snapshotReq)
 			cancel()
 			if err != nil {
@@ -83,6 +84,7 @@ func (n *Node) replicateRound(ctx context.Context, peer string) {
 			}
 			continue
 		}
+		readRound := n.currentReadRound()
 		req, transport, term, ok := n.buildAppendEntriesRequest(peer)
 		if !ok {
 			return
@@ -94,6 +96,9 @@ func (n *Node) replicateRound(ctx context.Context, peer string) {
 		if err != nil {
 			n.recordReplicationFailure(peer, "append_entries", err)
 			return
+		}
+		if readRound > 0 {
+			n.recordReadAck(peer, term, readRound, resp.Term)
 		}
 		stop := n.processAppendEntriesResponse(peer, term, req, resp)
 		if stop {
@@ -140,14 +145,16 @@ func (n *Node) buildInstallSnapshotRequest(peer string) (InstallSnapshotRequest,
 	if err != nil || saved.Metadata.LastIncludedIndex != index || saved.Metadata.LastIncludedTerm != snapshotTerm {
 		return InstallSnapshotRequest{}, nil, 0, false
 	}
+	// The transport only reads these slices, so they are passed without a copy.
 	return InstallSnapshotRequest{
 		Term:               term,
 		LeaderID:           leaderID,
 		LastIncludedIndex:  index,
 		LastIncludedTerm:   snapshotTerm,
-		Data:               append([]byte(nil), saved.Data...),
-		LearnerRecords:     append([]byte(nil), saved.LearnerRecords...),
-		VoterConfiguration: append([]byte(nil), saved.VoterConfiguration...),
+		Data:               saved.Data,
+		LearnerRecords:     saved.LearnerRecords,
+		VoterConfiguration: saved.VoterConfiguration,
+		Peers:              saved.Peers,
 	}, transport, term, true
 }
 
@@ -162,6 +169,7 @@ func (n *Node) processInstallSnapshotResponse(peer string, requestTerm, snapshot
 	if n.state != StateLeader || n.currentTerm != requestTerm {
 		return true
 	}
+	n.recordPeerContactLocked(peer)
 	ackTerm, acknowledged := n.replicationAckTerm[peer]
 	progressChanged := !acknowledged || ackTerm != requestTerm || n.matchIndex[peer] < snapshotIndex
 	if n.matchIndex[peer] < snapshotIndex {
@@ -238,6 +246,7 @@ func (n *Node) processAppendEntriesResponse(peer string, requestTerm uint64, req
 	if n.state != StateLeader || n.currentTerm != requestTerm {
 		return true
 	}
+	n.recordPeerContactLocked(peer)
 
 	if resp.Success {
 		matchedIndex := req.PrevLogIndex + uint64(len(req.Entries))

@@ -3,6 +3,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -13,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 
@@ -52,7 +54,9 @@ func run(cfg config.NodeConfig) error {
 	defer cancel()
 
 	store := kv.NewStore()
-	machine := statemachine.NewKVStateMachine(store, wal.NewWAL(filepath.Join(cfg.DataDir, "wal.log")))
+	machineWAL := wal.NewWAL(filepath.Join(cfg.DataDir, "wal.log"))
+	defer machineWAL.Close()
+	machine := statemachine.NewKVStateMachine(store, machineWAL)
 	snapshotStore, err := snapshot.NewFileStore(filepath.Join(cfg.DataDir, "snapshot"))
 	if err != nil {
 		return fmt.Errorf("create snapshot store: %w", err)
@@ -60,7 +64,7 @@ func run(cfg config.NodeConfig) error {
 	lastIncludedIndex := uint64(0)
 	var snapshotMetadata snapshot.Metadata
 	var snapshotLearners []byte
-	var snapshotVoterConfiguration []byte
+	var snapshotVoterConfiguration, snapshotPeers []byte
 	if savedSnapshot, err := snapshotStore.Load(); err == nil {
 		if err := machine.RestoreSnapshot(savedSnapshot.Data); err != nil {
 			return fmt.Errorf("restore state-machine snapshot: %w", err)
@@ -69,6 +73,7 @@ func run(cfg config.NodeConfig) error {
 		snapshotMetadata = savedSnapshot.Metadata
 		snapshotLearners = savedSnapshot.LearnerRecords
 		snapshotVoterConfiguration = savedSnapshot.VoterConfiguration
+		snapshotPeers = savedSnapshot.Peers
 	} else if !errors.Is(err, snapshot.ErrNotFound) {
 		return fmt.Errorf("load snapshot: %w", err)
 	}
@@ -80,23 +85,38 @@ func run(cfg config.NodeConfig) error {
 	if err != nil {
 		return fmt.Errorf("create Raft storage: %w", err)
 	}
+	// A late write after Close reopens the file, so shutdown order is safe.
+	defer storage.Close()
 	if snapshotMetadata.LastIncludedIndex > 0 {
 		if err := storage.ReconcileSnapshot(snapshotMetadata); err != nil {
 			return fmt.Errorf("reconcile Raft storage with snapshot: %w", err)
 		}
 	}
 	peers := make([]raft.Peer, 0, len(cfg.Peers))
+	// Raft dials Raft addresses; redirects always name client (or admin) ports.
 	leaderAddresses := map[string]string{cfg.NodeID: cfg.Address}
+	adminAddresses := map[string]string{cfg.NodeID: cmp.Or(cfg.AdminAddress, cfg.Address)}
 	for _, peer := range cfg.Peers {
-		peers = append(peers, raft.Peer{ID: peer.ID, Address: peer.Address, Role: raft.MemberRole(peer.Role)})
+		peers = append(peers, raft.Peer{ID: peer.ID, Address: cmp.Or(peer.RaftAddress, peer.Address), Role: raft.MemberRole(peer.Role)})
 		leaderAddresses[peer.ID] = peer.Address
+		adminAddresses[peer.ID] = cmp.Or(peer.AdminAddress, peer.Address)
+	}
+	var raftDialOptions []grpc.DialOption
+	raftServerOptions := []grpc.ServerOption{grpc.MaxRecvMsgSize(transport.MaxRaftMessageBytes)}
+	if cfg.TLS != nil {
+		serverCredentials, clientCredentials, err := transport.PeerTLS(cfg.TLS.CertFile, cfg.TLS.KeyFile, cfg.TLS.CAFile)
+		if err != nil {
+			return err
+		}
+		raftDialOptions = append(raftDialOptions, grpc.WithTransportCredentials(clientCredentials))
+		raftServerOptions = append(raftServerOptions, grpc.Creds(serverCredentials))
 	}
 
 	applyCh := make(chan raft.ApplyMsg, 128)
 	appliedCh := make(chan raft.AppliedMsg, 128)
 	snapshotRequestCh := make(chan raft.SnapshotRequest, 1)
 	snapshotApplyCh := make(chan raft.SnapshotApplyMsg, 1)
-	raftTransport := transport.NewGRPCRaftTransport()
+	raftTransport := transport.NewGRPCRaftTransport(raftDialOptions...)
 	defer raftTransport.Close()
 	node, err := raft.NewNodeWithRaftTransportMembership(cfg.NodeID, raft.MemberRole(cfg.Role), peers, storage, raftTransport, applyCh, appliedCh)
 	if err != nil {
@@ -108,6 +128,9 @@ func run(cfg config.NodeConfig) error {
 	if err := node.RestoreSnapshotVoterConfiguration(snapshotVoterConfiguration, lastIncludedIndex); err != nil {
 		return fmt.Errorf("restore snapshot voter configuration: %w", err)
 	}
+	if err := node.RestoreSnapshotPeers(snapshotPeers, lastIncludedIndex); err != nil {
+		return fmt.Errorf("restore snapshot peers: %w", err)
+	}
 	node.SetLogger(log.Default())
 	node.SetLeaderAddresses(leaderAddresses)
 	node.SetSnapshotStore(snapshotStore)
@@ -117,11 +140,39 @@ func run(cfg config.NodeConfig) error {
 
 	go runStateMachine(ctx, machine, applyCh, appliedCh, snapshotRequestCh, snapshotApplyCh)
 
-	listener, err := net.Listen("tcp", cfg.Address)
-	if err != nil {
-		return fmt.Errorf("listen on %s: %w", cfg.Address, err)
+	// Client, Raft and admin services each get their own server when their
+	// address is configured, and otherwise share the client server.
+	adminAuth := grpc.ChainUnaryInterceptor(transport.AdminTokenInterceptor(cfg.AdminToken))
+	clientServer := grpc.NewServer(grpc.MaxRecvMsgSize(transport.MaxRaftMessageBytes), adminAuth)
+	api.RegisterKVServiceServer(clientServer, transport.NewGRPCServer(store, node))
+	type binding struct {
+		address string
+		server  *grpc.Server
 	}
-	defer listener.Close()
+	bindings := []binding{{cfg.Address, clientServer}}
+	raftServer, adminServer := clientServer, clientServer
+	if cfg.RaftAddress != "" {
+		raftServer = grpc.NewServer(raftServerOptions...)
+		bindings = append(bindings, binding{cfg.RaftAddress, raftServer})
+	}
+	if cfg.AdminAddress != "" {
+		adminServer = grpc.NewServer(adminAuth)
+		bindings = append(bindings, binding{cfg.AdminAddress, adminServer})
+	}
+	api.RegisterRaftServiceServer(raftServer, transport.NewRaftGRPCServer(node))
+	admin := transport.NewAdminGRPCServer(node)
+	admin.SetAdminAddresses(adminAddresses)
+	api.RegisterAdminServiceServer(adminServer, admin)
+
+	listeners := make([]net.Listener, len(bindings))
+	for i, bound := range bindings {
+		listener, err := net.Listen("tcp", bound.address)
+		if err != nil {
+			return fmt.Errorf("listen on %s: %w", bound.address, err)
+		}
+		defer listener.Close()
+		listeners[i] = listener
+	}
 
 	var metricsListener net.Listener
 	var metricsServer *http.Server
@@ -137,10 +188,6 @@ func run(cfg config.NodeConfig) error {
 		}
 	}
 
-	server := grpc.NewServer(grpc.MaxRecvMsgSize(transport.MaxRaftMessageBytes))
-	api.RegisterKVServiceServer(server, transport.NewGRPCServer(store, node))
-	api.RegisterRaftServiceServer(server, transport.NewRaftGRPCServer(node))
-	api.RegisterAdminServiceServer(server, transport.NewAdminGRPCServer(node))
 	runErr := make(chan error, 1)
 	go func() {
 		err := node.Run(ctx)
@@ -156,15 +203,21 @@ func run(cfg config.NodeConfig) error {
 	}
 	go func() {
 		<-ctx.Done()
+		var stopping sync.WaitGroup
+		for _, bound := range bindings {
+			stopping.Go(bound.server.GracefulStop)
+		}
 		stopped := make(chan struct{})
 		go func() {
-			server.GracefulStop()
+			stopping.Wait()
 			close(stopped)
 		}()
 		select {
 		case <-stopped:
 		case <-time.After(shutdownTimeout):
-			server.Stop() // close RPCs that did not finish in time
+			for _, bound := range bindings {
+				bound.server.Stop() // close RPCs that did not finish in time
+			}
 		}
 		if metricsServer != nil {
 			shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -173,15 +226,31 @@ func run(cfg config.NodeConfig) error {
 		}
 	}()
 
-	log.Printf("node=%s address=%s metrics_address=%s event=started", cfg.NodeID, cfg.Address, cfg.MetricsAddress)
-	if err := server.Serve(listener); err != nil && ctx.Err() == nil {
-		cancel()
-		<-runErr
-		return fmt.Errorf("serve: %w", err)
+	serveErr := make(chan error, len(bindings))
+	var serving sync.WaitGroup
+	for i, bound := range bindings {
+		serving.Go(func() {
+			if err := bound.server.Serve(listeners[i]); err != nil && ctx.Err() == nil {
+				serveErr <- fmt.Errorf("serve %s: %w", bound.address, err)
+				cancel()
+			}
+		})
 	}
+	if cfg.AdminToken == "" {
+		log.Printf("node=%s event=admin_unauthenticated detail=%q", cfg.NodeID, "set admin_token to require a bearer token")
+	}
+	log.Printf("node=%s address=%s raft_address=%s admin_address=%s metrics_address=%s peer_tls=%t event=started",
+		cfg.NodeID, cfg.Address, cmp.Or(cfg.RaftAddress, cfg.Address), cmp.Or(cfg.AdminAddress, cfg.Address), cfg.MetricsAddress, cfg.TLS != nil)
+	serving.Wait()
 	// Wait for Raft to stop writing before the deferred closes run.
-	if err := <-runErr; err != nil {
-		return fmt.Errorf("raft node stopped: %w", err)
+	nodeErr := <-runErr
+	select {
+	case err := <-serveErr:
+		return err
+	default:
+	}
+	if nodeErr != nil {
+		return fmt.Errorf("raft node stopped: %w", nodeErr)
 	}
 	return nil
 }

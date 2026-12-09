@@ -18,6 +18,10 @@ func (f voteTransportFunc) RequestVote(
 	peer string,
 	request RequestVoteRequest,
 ) (RequestVoteResponse, error) {
+	// These tests exercise the real vote round, so every pre-vote passes.
+	if request.PreVote {
+		return RequestVoteResponse{Term: request.Term - 1, VoteGranted: true}, nil
+	}
 	return f(ctx, peer, request)
 }
 

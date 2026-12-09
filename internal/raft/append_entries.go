@@ -44,10 +44,7 @@ func (n *Node) handleAppendEntriesLocked(req AppendEntriesRequest) AppendEntries
 	}
 
 	// Update leaderID
-	n.leaderID = req.LeaderID
-
-	// The leader is alive even if the follower's log does not currently match, so reset the election timer
-	n.resetElectionTimer()
+	n.noteLeaderContactLocked(req.LeaderID)
 
 	if !n.matchesPreviousLogLocked(req.PrevLogIndex, req.PrevLogTerm) {
 		resp.ConflictIndex, resp.ConflictTerm = n.conflictHintLocked(req.PrevLogIndex)

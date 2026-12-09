@@ -107,10 +107,6 @@ func (s *GRPCServer) Get(ctx context.Context, req *api.GetRequest) (*api.GetResp
 	if s.node == nil {
 		return nil, status.Error(codes.FailedPrecondition, "Raft node is not configured")
 	}
-	if s.node.State() != raft.StateLeader {
-		return nil, raftProposalStatus(ctx, s.node.NotLeaderError())
-	}
-
 	if s.store == nil {
 		return nil, status.Error(
 			codes.FailedPrecondition,
@@ -118,6 +114,11 @@ func (s *GRPCServer) Get(ctx context.Context, req *api.GetRequest) (*api.GetResp
 		)
 	}
 
+	// ReadIndex: only a confirmed leader with everything acknowledged applied
+	// may answer, so a deposed or brand-new leader cannot return stale data.
+	if _, err := s.node.LinearizableRead(ctx); err != nil {
+		return nil, raftProposalStatus(ctx, err)
+	}
 	value, exists := s.store.Get(req.GetKey())
 
 	return &api.GetResponse{Value: value, Exists: exists}, nil
@@ -201,7 +202,7 @@ func raftProposalStatus(ctx context.Context, err error) error {
 		return status.Error(codes.FailedPrecondition, notLeader.Error())
 	}
 	switch {
-	case errors.Is(err, raft.ErrNotCommitted):
+	case errors.Is(err, raft.ErrNotCommitted), errors.Is(err, raft.ErrLeaderNotReady):
 		return status.Error(
 			codes.Unavailable,
 			err.Error(),

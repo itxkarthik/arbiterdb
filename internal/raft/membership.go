@@ -160,7 +160,14 @@ func (n *Node) applyLearnerLocked(record LearnerRecord) error {
 		n.peerAddresses[peer.ID] = peer.Address
 		n.peerRoles[peer.ID] = MemberLearner
 	}
-	n.leaderAddresses[peer.ID] = peer.Address
+	// A client address from configuration wins; the Raft address is only a
+	// fallback for redirects.
+	// shortcut: a learner added at runtime with split listeners redirects to its
+	// Raft address until it is listed in the nodes' configs; carry a client
+	// address in AddLearner if that matters.
+	if n.leaderAddresses[peer.ID] == "" {
+		n.leaderAddresses[peer.ID] = peer.Address
+	}
 	if n.state == StateLeader && n.replicationLocks[peer.ID] == nil {
 		n.nextIndex[peer.ID] = n.lastLogIndexLocked() + 1
 		n.matchIndex[peer.ID] = 0
@@ -222,5 +229,8 @@ func (n *Node) restoreLearnersLocked(data []byte, index uint64) error {
 func (n *Node) RestoreSnapshotLearners(data []byte, index uint64) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	if n.persistedMembershipIsNewerLocked(index) {
+		return nil
+	}
 	return n.restoreLearnersLocked(data, index)
 }

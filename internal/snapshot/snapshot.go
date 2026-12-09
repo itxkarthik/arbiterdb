@@ -3,6 +3,8 @@
 package snapshot
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,11 +13,24 @@ import (
 	"sync"
 )
 
-var ErrNotFound = errors.New("snapshot not found")
+var (
+	ErrNotFound = errors.New("snapshot not found")
+	ErrCorrupt  = errors.New("snapshot data does not match its checksum")
+)
 
 type Metadata struct {
 	LastIncludedIndex uint64 `json:"last_included_index"`
 	LastIncludedTerm  uint64 `json:"last_included_term"`
+	// Checksum is the hex SHA-256 of Data. Snapshots written before it
+	// existed have none and load unverified.
+	Checksum string `json:"checksum,omitempty"`
+}
+
+// DataChecksum is the checksum stored in Metadata and sent with a streamed
+// snapshot: the hex SHA-256 of data.
+func DataChecksum(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
 }
 
 type Snapshot struct {
@@ -23,6 +38,7 @@ type Snapshot struct {
 	Data               []byte   `json:"data"`
 	LearnerRecords     []byte   `json:"learner_records,omitempty"`
 	VoterConfiguration []byte   `json:"voter_configuration,omitempty"`
+	Peers              []byte   `json:"peers,omitempty"`
 }
 
 type Store interface {
@@ -45,6 +61,7 @@ func NewFileStore(directory string) (*FileStore, error) {
 func (s *FileStore) Save(snapshot Snapshot) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	snapshot.Metadata.Checksum = DataChecksum(snapshot.Data)
 	data, err := json.Marshal(snapshot)
 	if err != nil {
 		return fmt.Errorf("encode snapshot: %w", err)
@@ -65,6 +82,9 @@ func (s *FileStore) Load() (Snapshot, error) {
 	var snapshot Snapshot
 	if err := json.Unmarshal(data, &snapshot); err != nil {
 		return Snapshot{}, fmt.Errorf("decode snapshot: %w", err)
+	}
+	if snapshot.Metadata.Checksum != "" && snapshot.Metadata.Checksum != DataChecksum(snapshot.Data) {
+		return Snapshot{}, fmt.Errorf("%w: %s", ErrCorrupt, s.path)
 	}
 	return snapshot, nil
 }

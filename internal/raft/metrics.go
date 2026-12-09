@@ -11,6 +11,7 @@ type nodeMetrics struct {
 	replicationRPCFailures atomic.Uint64
 	snapshotsCreated       atomic.Uint64
 	snapshotFailures       atomic.Uint64
+	checkQuorumStepDowns   atomic.Uint64
 	snapshotsInstalled     atomic.Uint64
 	snapshotBytesInstalled atomic.Uint64
 }
@@ -34,6 +35,7 @@ type MetricsSnapshot struct {
 	ReplicationRPCFailures uint64
 	SnapshotsCreated       uint64
 	SnapshotFailures       uint64
+	CheckQuorumStepDowns   uint64
 	SnapshotsInstalled     uint64
 	SnapshotBytesInstalled uint64
 }
@@ -59,6 +61,7 @@ func (n *Node) Metrics() MetricsSnapshot {
 	metrics.ReplicationRPCFailures = n.metrics.replicationRPCFailures.Load()
 	metrics.SnapshotsCreated = n.metrics.snapshotsCreated.Load()
 	metrics.SnapshotFailures = n.metrics.snapshotFailures.Load()
+	metrics.CheckQuorumStepDowns = n.metrics.checkQuorumStepDowns.Load()
 	metrics.SnapshotsInstalled = n.metrics.snapshotsInstalled.Load()
 	metrics.SnapshotBytesInstalled = n.metrics.snapshotBytesInstalled.Load()
 	return metrics

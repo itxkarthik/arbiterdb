@@ -40,8 +40,7 @@ func (n *Node) HandleInstallSnapshot(ctx context.Context, req InstallSnapshotReq
 			}
 		}
 		n.state = StateFollower
-		n.leaderID = req.LeaderID
-		n.resetElectionTimer()
+		n.noteLeaderContactLocked(req.LeaderID)
 		response := InstallSnapshotResponse{Term: n.currentTerm}
 		n.mu.Unlock()
 		return response, nil
@@ -80,8 +79,7 @@ func (n *Node) HandleInstallSnapshot(ctx context.Context, req InstallSnapshotReq
 	// Do this before the potentially slow persistence and restore work so this
 	// node no longer campaigns while it is processing that leader's snapshot.
 	n.state = StateFollower
-	n.leaderID = req.LeaderID
-	n.resetElectionTimer()
+	n.noteLeaderContactLocked(req.LeaderID)
 
 	store := n.snapshotStore
 	applyCh := n.snapshotApplyCh
@@ -100,6 +98,7 @@ func (n *Node) HandleInstallSnapshot(ctx context.Context, req InstallSnapshotReq
 		Data:               data,
 		LearnerRecords:     append([]byte(nil), req.LearnerRecords...),
 		VoterConfiguration: voterConfigurationData,
+		Peers:              append([]byte(nil), req.Peers...),
 	}); err != nil {
 		return InstallSnapshotResponse{Term: n.CurrentTerm()}, fmt.Errorf("save installed snapshot: %w", err)
 	}
@@ -143,6 +142,9 @@ func (n *Node) HandleInstallSnapshot(ctx context.Context, req InstallSnapshotReq
 			return InstallSnapshotResponse{Term: n.currentTerm}, err
 		}
 	}
+	if err := n.restorePeersLocked(req.Peers); err != nil {
+		return InstallSnapshotResponse{Term: n.currentTerm}, err
+	}
 	remaining := n.remainingAfterSnapshotLocked(req.LastIncludedIndex, req.LastIncludedTerm)
 	if err := n.persistLogEntriesLocked(remaining); err != nil {
 		return InstallSnapshotResponse{Term: n.currentTerm}, fmt.Errorf("persist log after installed snapshot: %w", err)
@@ -172,8 +174,7 @@ func (n *Node) HandleInstallSnapshot(ctx context.Context, req InstallSnapshotReq
 	}
 	if n.currentTerm == requestTerm {
 		n.state = StateFollower
-		n.leaderID = req.LeaderID
-		n.resetElectionTimer()
+		n.noteLeaderContactLocked(req.LeaderID)
 	}
 	n.metrics.snapshotsInstalled.Add(1)
 	n.metrics.snapshotBytesInstalled.Add(uint64(len(data)))

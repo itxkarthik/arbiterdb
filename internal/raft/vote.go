@@ -8,6 +8,9 @@ func (n *Node) HandleRequestVote(req RequestVoteRequest) RequestVoteResponse {
 }
 
 func (n *Node) handleRequestVoteLocked(req RequestVoteRequest) RequestVoteResponse {
+	if req.PreVote {
+		return n.handlePreVoteLocked(req)
+	}
 	response := RequestVoteResponse{
 		Term:        n.currentTerm,
 		VoteGranted: false,

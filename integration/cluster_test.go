@@ -68,6 +68,12 @@ func newProcessCluster(t *testing.T, snapshotThreshold uint64) *processCluster {
 }
 
 func newProcessClusterWithRoles(t *testing.T, snapshotThreshold uint64, roles map[string]string) *processCluster {
+	return newCustomProcessCluster(t, snapshotThreshold, roles, nil)
+}
+
+// newCustomProcessCluster lets customize edit each node's config before it is
+// written; addresses holds the client addresses.
+func newCustomProcessCluster(t *testing.T, snapshotThreshold uint64, roles map[string]string, customize func(cfg *config.NodeConfig)) *processCluster {
 	t.Helper()
 	root := t.TempDir()
 	ids := []string{"node1", "node2", "node3"}
@@ -97,6 +103,9 @@ func newProcessClusterWithRoles(t *testing.T, snapshotThreshold uint64, roles ma
 			Peers:             peers,
 			DataDir:           filepath.Join(root, "data", id),
 			SnapshotThreshold: snapshotThreshold,
+		}
+		if customize != nil {
+			customize(&cfg)
 		}
 		data, err := json.Marshal(cfg)
 		if err != nil {
