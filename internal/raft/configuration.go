@@ -282,6 +282,13 @@ func (n *Node) applyVoterConfigurationLocked(entry LogEntry) error {
 		for _, peer := range membership.Peers {
 			n.peerRoles[peer.ID] = peer.Role
 		}
+		// A leader that removed itself hands off once the new set is committed.
+		if n.state == StateLeader && !configurationContains(configuration, n.id) {
+			n.logEventLocked("leader_removed_step_down", "index=%d", entry.Index)
+			if err := n.becomeFollowerLocked(n.currentTerm); err != nil {
+				return err
+			}
+		}
 	}
 	return n.recomputeVoterConfigurationLocked()
 }

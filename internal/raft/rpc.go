@@ -7,6 +7,7 @@ type RequestVoteRequest struct {
 	CandidateID  string
 	LastLogIndex uint64
 	LastLogTerm  uint64
+	PreVote      bool
 }
 
 type RequestVoteResponse struct {
@@ -49,6 +50,9 @@ type InstallSnapshotRequest struct {
 	Data               []byte
 	LearnerRecords     []byte
 	VoterConfiguration []byte
+	// Peers is the JSON list of peer IDs at the snapshot, so a member removed
+	// before it is dropped by a node that never sees the removal entry.
+	Peers []byte
 }
 type InstallSnapshotResponse struct{ Term uint64 }
 type InstallSnapshotTransport interface {

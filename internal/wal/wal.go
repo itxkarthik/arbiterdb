@@ -14,6 +14,10 @@ import (
 type WAL struct {
 	mu       sync.Mutex
 	filename string
+	// file is the append handle, opened on first use and kept open so each
+	// record costs one write and one fsync. It is dropped whenever the file is
+	// replaced or truncated, since it would then point at the old contents.
+	file *os.File
 }
 
 func NewWAL(filename string) *WAL {
@@ -34,25 +38,43 @@ func (w *WAL) Append(record string) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
-	if err := os.MkdirAll(filepath.Dir(w.filename), 0o755); err != nil {
-		return fmt.Errorf("failed to create WAL directory: %w", err)
+	if w.file == nil {
+		if err := os.MkdirAll(filepath.Dir(w.filename), 0o755); err != nil {
+			return fmt.Errorf("failed to create WAL directory: %w", err)
+		}
+		file, err := os.OpenFile(w.filename, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+		if err != nil {
+			return fmt.Errorf("failed to open WAL file: %w", err)
+		}
+		w.file = file
 	}
 
-	file, err := os.OpenFile(w.filename, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
-	if err != nil {
-		return fmt.Errorf("failed to open WAL file: %w", err)
-	}
-	defer file.Close()
-
-	_, err = file.WriteString(record + "\n")
-	if err != nil {
+	if _, err := w.file.WriteString(record + "\n"); err != nil {
+		w.closeLocked()
 		return fmt.Errorf("failed to write to WAL: %w", err)
 	}
-	if err := file.Sync(); err != nil {
+	if err := w.file.Sync(); err != nil {
+		w.closeLocked()
 		return fmt.Errorf("failed to sync WAL file: %w", err)
 	}
 
 	return nil
+}
+
+// Close releases the append handle; a later Append reopens the file.
+func (w *WAL) Close() error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.closeLocked()
+}
+
+func (w *WAL) closeLocked() error {
+	if w.file == nil {
+		return nil
+	}
+	err := w.file.Close()
+	w.file = nil
+	return err
 }
 
 // Reset atomically removes all records. It is used after installing a Raft
@@ -66,6 +88,7 @@ func (w *WAL) Reset() error {
 func (w *WAL) Rewrite(records []string) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	_ = w.closeLocked()
 
 	if err := os.MkdirAll(filepath.Dir(w.filename), 0o755); err != nil {
 		return fmt.Errorf("failed to create WAL directory: %w", err)
@@ -116,6 +139,9 @@ func (w *WAL) Replay() ([]string, error) {
 	// not land after the garbage.
 	if end := bytes.LastIndexByte(data, '\n'); end != len(data)-1 {
 		data = data[:end+1]
+		w.mu.Lock()
+		_ = w.closeLocked()
+		w.mu.Unlock()
 		if err := truncateAndSync(w.filename, int64(len(data))); err != nil {
 			return nil, fmt.Errorf("truncate torn WAL tail: %w", err)
 		}

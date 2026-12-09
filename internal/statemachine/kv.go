@@ -143,7 +143,7 @@ func (s *KVStateMachine) AppliedIndex() uint64 {
 
 func (s *KVStateMachine) applyWithoutWAL(command raft.Command) error {
 	switch command.Type {
-	case raft.CommandNoop, raft.CommandAddLearner, raft.CommandBeginJointConfiguration, raft.CommandFinalizeConfiguration:
+	case raft.CommandNoop, raft.CommandAddLearner, raft.CommandBeginJointConfiguration, raft.CommandFinalizeConfiguration, raft.CommandRemoveMember:
 		// Raft applies membership and voter-configuration side effects after this WAL ACK.
 		return nil
 	case raft.CommandPut:

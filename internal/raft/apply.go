@@ -82,6 +82,8 @@ func (n *Node) runApplyLoop(ctx context.Context) error {
 			applyErr = n.applyLearnerLocked(record)
 		case CommandBeginJointConfiguration, CommandFinalizeConfiguration:
 			applyErr = n.applyVoterConfigurationLocked(entry)
+		case CommandRemoveMember:
+			applyErr = n.applyRemoveMemberLocked(entry.Command.Key, entry.Index)
 		default:
 			raftSideEffects = false
 		}

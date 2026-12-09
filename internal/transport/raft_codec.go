@@ -55,6 +55,8 @@ func raftCommandTypeToProto(commandType raft.CommandType) api.RaftCommandType {
 		return api.RaftCommandType_RAFT_COMMAND_FINALIZE_CONFIGURATION
 	case raft.CommandNoop:
 		return api.RaftCommandType_RAFT_COMMAND_NOOP
+	case raft.CommandRemoveMember:
+		return api.RaftCommandType_RAFT_COMMAND_REMOVE_MEMBER
 	default:
 		return api.RaftCommandType_RAFT_COMMAND_UNKNOWN
 	}
@@ -74,6 +76,8 @@ func protoCommandTypeToRaft(commandType api.RaftCommandType) (raft.CommandType, 
 		return raft.CommandFinalizeConfiguration, nil
 	case api.RaftCommandType_RAFT_COMMAND_NOOP:
 		return raft.CommandNoop, nil
+	case api.RaftCommandType_RAFT_COMMAND_REMOVE_MEMBER:
+		return raft.CommandRemoveMember, nil
 	default:
 		return raft.CommandUnknown, fmt.Errorf("unknown command type: %v", commandType)
 	}

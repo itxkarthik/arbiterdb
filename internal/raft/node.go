@@ -79,6 +79,17 @@ type Node struct {
 
 	electionResetCh   chan struct{}
 	electionTimeoutFn electionTimeoutFunc
+	// now is the clock for PreVote and CheckQuorum; tests replace it.
+	now func() time.Time
+	// lastLeaderContact is when a current leader last reached this node.
+	lastLeaderContact time.Time
+	// leaderSince and peerContact let a leader check it still has a quorum.
+	leaderSince time.Time
+	peerContact map[string]time.Time
+	// readRound numbers ReadIndex requests; readAck is the newest round each
+	// peer answered in this leader's term.
+	readRound uint64
+	readAck   map[string]uint64
 
 	voteTransport          VoteTransport
 	appendEntriesTransport AppendEntriesTransport
@@ -170,6 +181,9 @@ func newNodeWithMembership(id string, selfRole MemberRole, peers []string, peerA
 		log:                         make([]LogEntry, 0),
 		electionResetCh:             make(chan struct{}, 1),
 		electionTimeoutFn:           timeoutFn,
+		now:                         time.Now,
+		peerContact:                 make(map[string]time.Time),
+		readAck:                     make(map[string]uint64),
 		nextIndex:                   make(map[string]uint64),
 		matchIndex:                  make(map[string]uint64),
 		replicationAckTerm:          make(map[string]uint64),

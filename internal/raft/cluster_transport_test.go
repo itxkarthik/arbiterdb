@@ -76,7 +76,7 @@ func (s *testKVStateMachine) Apply(command Command) error {
 	defer s.mu.Unlock()
 
 	switch command.Type {
-	case CommandNoop, CommandAddLearner, CommandBeginJointConfiguration, CommandFinalizeConfiguration:
+	case CommandNoop, CommandAddLearner, CommandBeginJointConfiguration, CommandFinalizeConfiguration, CommandRemoveMember:
 		return nil
 	case CommandPut:
 		s.data[command.Key] = command.Value

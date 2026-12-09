@@ -22,6 +22,7 @@ func (n *Node) runHeartbeatLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			n.checkQuorum()
 			n.sendHeartbeats()
 		}
 	}

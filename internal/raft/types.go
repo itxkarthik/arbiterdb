@@ -3,6 +3,7 @@ package raft
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 type State uint8
@@ -36,6 +37,9 @@ const (
 	CommandBeginJointConfiguration
 	CommandFinalizeConfiguration
 	CommandNoop
+	// CommandRemoveMember drops a non-voting member (Key is its ID). Appended
+	// last: command types are stored by number in the log.
+	CommandRemoveMember
 )
 
 func (c CommandType) String() string {
@@ -52,6 +56,8 @@ func (c CommandType) String() string {
 		return "FINALIZE_CONFIGURATION"
 	case CommandNoop:
 		return "NOOP"
+	case CommandRemoveMember:
+		return "REMOVE_MEMBER"
 	default:
 		return "UNKNOWN"
 	}
@@ -97,6 +103,11 @@ func (c Command) Validate() error {
 	switch c.Type {
 	case CommandAddLearner:
 		return validateLearner(Peer{ID: c.Key, Address: c.Value, Role: MemberLearner})
+	case CommandRemoveMember:
+		if c.Value != "" || c.RequestID != "" || strings.ContainsAny(c.Key, " \t\r\n") {
+			return fmt.Errorf("REMOVE_MEMBER takes only a member ID without whitespace")
+		}
+		return nil
 	case CommandPut:
 		if c.Key == "" {
 			return fmt.Errorf("key is required")

@@ -19,12 +19,17 @@ service AdminService {
     rpc WaitLearner(WaitLearnerRequest) returns (WaitLearnerResponse);
         // Promotes a caught-up learner through joint consensus.
         rpc PromoteLearner(PromoteLearnerRequest) returns (PromoteLearnerResponse);
+    // Removes a voter (through joint consensus) or a learner.
+    rpc RemoveMember(RemoveMemberRequest) returns (RemoveMemberResponse);
 }
 
 service RaftService {
     rpc RequestVote(RequestVoteRequest) returns (RequestVoteResponse);
     rpc AppendEntries(AppendEntriesRequest) returns (AppendEntriesResponse);
     rpc InstallSnapshot(InstallSnapshotRequest) returns (InstallSnapshotResponse);
+    // Streams a snapshot in chunks, so its size is not bound by the message
+    // limit and the follower verifies it before installing.
+    rpc InstallSnapshotStream(stream InstallSnapshotChunk) returns (InstallSnapshotResponse);
 }
 
 enum RaftCommandType {
@@ -36,6 +41,8 @@ enum RaftCommandType {
     RAFT_COMMAND_BEGIN_JOINT_CONFIGURATION = 4;
     RAFT_COMMAND_FINALIZE_CONFIGURATION = 5;
     RAFT_COMMAND_NOOP = 6;
+    // Uses RaftLogEntry.key for the ID of the non-voting member to drop.
+    RAFT_COMMAND_REMOVE_MEMBER = 7;
 }
 
 message GetRequest {
@@ -129,11 +136,22 @@ message PromoteLearnerResponse {
     bool success = 1;
 }
 
+message RemoveMemberRequest {
+    string id = 1;
+}
+
+message RemoveMemberResponse {
+    bool success = 1;
+}
+
 message RequestVoteRequest {
     uint64 term = 1;
     string candidate_id = 2;
     uint64 last_log_index = 3;
     uint64 last_log_term = 4;
+    // pre_vote asks whether the vote would be granted, without changing any
+    // term or vote; a node only campaigns after a quorum says yes.
+    bool pre_vote = 5;
 }
 
 message RequestVoteResponse {
@@ -178,6 +196,25 @@ message InstallSnapshotRequest {
     bytes learner_records = 6;
     // Opaque JSON committed voter configuration managed by the Raft core.
     bytes voter_configuration = 7;
+    // Opaque JSON list of peer IDs managed by the Raft core.
+    bytes peers = 8;
 }
 
 message InstallSnapshotResponse { uint64 term = 1; }
+
+// Every chunk repeats the header fields; offset is where data starts in the
+// snapshot. The final chunk sets done and carries the rest.
+message InstallSnapshotChunk {
+    uint64 term = 1;
+    string leader_id = 2;
+    uint64 last_included_index = 3;
+    uint64 last_included_term = 4;
+    uint64 offset = 5;
+    bytes data = 6;
+    bool done = 7;
+    // Hex SHA-256 of the complete snapshot data (final chunk only).
+    string checksum = 8;
+    bytes learner_records = 9;
+    bytes voter_configuration = 10;
+    bytes peers = 11;
+}

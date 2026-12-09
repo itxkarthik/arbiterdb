@@ -17,11 +17,24 @@ func electTestLeader(t *testing.T, cluster *testCluster, nodeID string) *Node {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 
+	// Stand in for the election timeout passing: PreVote refuses candidates
+	// while a voter still has fresh contact from a leader.
+	cluster.mu.Lock()
+	for _, peer := range cluster.nodes {
+		peer.mu.Lock()
+		peer.lastLeaderContact = time.Time{}
+		peer.mu.Unlock()
+	}
+	cluster.mu.Unlock()
+
 	node.runElection(ctx)
 
 	if node.State() != StateLeader {
 		t.Fatalf("expected %q to become leader; state=%s term=%d", nodeID, node.State(), node.CurrentTerm())
 	}
+	// Ready to serve once the term's no-op is committed and applied.
+	node.replicateToAll(ctx)
+	waitForApplied(t, node, node.LastLogIndex())
 
 	return node
 }
@@ -129,19 +142,19 @@ func TestThreeNodeClusterReplicatesAndAppliesWrite(
 
 		entries := node.LogEntries()
 
-		if len(entries) != 1 {
+		if len(entries) != 2 {
 			t.Fatalf(
-				"%s: expected 1 log entry, got %d",
+				"%s: expected the no-op and 1 write, got %d entries",
 				nodeID,
 				len(entries),
 			)
 		}
 
-		if entries[0] != entry {
+		if entries[1] != entry {
 			t.Fatalf(
 				"%s: replicated entry mismatch: got %+v, want %+v",
 				nodeID,
-				entries[0],
+				entries[1],
 				entry,
 			)
 		}
@@ -225,9 +238,9 @@ func TestOfflineFollowerCatchesUp(
 
 	if got := len(
 		cluster.Node("node3").LogEntries(),
-	); got != 0 {
+	); got != 1 {
 		t.Fatalf(
-			"offline node3 unexpectedly received %d entries",
+			"offline node3 has %d entries, want only the leader no-op",
 			got,
 		)
 	}
@@ -243,25 +256,25 @@ func TestOfflineFollowerCatchesUp(
 	leader.replicateToPeer(ctx, "node3")
 
 	node3 := cluster.Node("node3")
-	waitForApplied(t, node3, 2)
+	waitForApplied(t, node3, 3)
 
-	if len(node3.LogEntries()) != 2 {
+	if len(node3.LogEntries()) != 3 {
 		t.Fatalf(
-			"expected node3 to catch up to 2 entries, got %d",
+			"expected node3 to catch up to 3 entries, got %d",
 			len(node3.LogEntries()),
 		)
 	}
 
-	if node3.CommitIndex() != 2 {
+	if node3.CommitIndex() != 3 {
 		t.Fatalf(
-			"expected node3 commit index 2, got %d",
+			"expected node3 commit index 3, got %d",
 			node3.CommitIndex(),
 		)
 	}
 
-	if node3.LastApplied() != 2 {
+	if node3.LastApplied() != 3 {
 		t.Fatalf(
-			"expected node3 lastApplied 2, got %d",
+			"expected node3 lastApplied 3, got %d",
 			node3.LastApplied(),
 		)
 	}
@@ -295,16 +308,17 @@ func TestFollowerCatchesUpThroughSnapshotAndTailReplication(t *testing.T) {
 
 	proposeTestCommand(t, leader, Command{Type: CommandPut, Key: "one", Value: "1"})
 	proposeTestCommand(t, leader, Command{Type: CommandPut, Key: "two", Value: "2"})
-	if err := leader.CreateSnapshotFromStateMachine(2); err != nil {
+	// Index 1 is the leader's no-op, so "one" and "two" are 2 and 3.
+	if err := leader.CreateSnapshotFromStateMachine(3); err != nil {
 		t.Fatalf("create leader snapshot: %v", err)
 	}
-	if leader.lastIncludedIndex != 2 || len(leader.LogEntries()) != 0 {
-		t.Fatalf("leader did not compact through index 2: boundary=%d log=%+v", leader.lastIncludedIndex, leader.LogEntries())
+	if leader.lastIncludedIndex != 3 || len(leader.LogEntries()) != 0 {
+		t.Fatalf("leader did not compact through index 3: boundary=%d log=%+v", leader.lastIncludedIndex, leader.LogEntries())
 	}
 
 	third := proposeTestCommand(t, leader, Command{Type: CommandPut, Key: "three", Value: "3"})
-	if third.Index != 3 {
-		t.Fatalf("tail entry index = %d, want 3", third.Index)
+	if third.Index != 4 {
+		t.Fatalf("tail entry index = %d, want 4", third.Index)
 	}
 	cluster.SetOnline("node3", true)
 
@@ -315,16 +329,16 @@ func TestFollowerCatchesUpThroughSnapshotAndTailReplication(t *testing.T) {
 	leader.replicateToPeer(ctx, "node3")
 
 	node3 := cluster.Node("node3")
-	waitForApplied(t, node3, 3)
+	waitForApplied(t, node3, 4)
 	node3.mu.RLock()
 	boundaryIndex, boundaryTerm := node3.lastIncludedIndex, node3.lastIncludedTerm
 	node3.mu.RUnlock()
-	if boundaryIndex != 2 || boundaryTerm != 1 {
-		t.Fatalf("follower snapshot boundary = %d/%d, want 2/1", boundaryIndex, boundaryTerm)
+	if boundaryIndex != 3 || boundaryTerm != 1 {
+		t.Fatalf("follower snapshot boundary = %d/%d, want 3/1", boundaryIndex, boundaryTerm)
 	}
 	entries := node3.LogEntries()
-	if len(entries) != 1 || entries[0].Index != 3 {
-		t.Fatalf("follower tail log = %+v, want only index 3", entries)
+	if len(entries) != 1 || entries[0].Index != 4 {
+		t.Fatalf("follower tail log = %+v, want only index 4", entries)
 	}
 	for key, want := range map[string]string{"one": "1", "two": "2", "three": "3"} {
 		got, ok := cluster.Machine("node3").Get(key)
@@ -409,7 +423,7 @@ func TestClusterElectsNewLeaderAfterFailure(
 		ctx,
 		"node1",
 	)
-	waitForApplied(t, firstLeader, 2)
+	waitForApplied(t, firstLeader, 4) // no-op, before, no-op, after
 
 	if firstLeader.State() != StateFollower {
 		t.Fatalf(
@@ -439,9 +453,9 @@ func TestClusterElectsNewLeaderAfterFailure(
 	} {
 		node := cluster.Node(nodeID)
 
-		if len(node.LogEntries()) != 2 {
+		if len(node.LogEntries()) != 4 {
 			t.Fatalf(
-				"%s: expected 2 log entries, got %d",
+				"%s: expected 4 log entries, got %d",
 				nodeID,
 				len(node.LogEntries()),
 			)
@@ -517,23 +531,24 @@ func TestIsolatedLeaderCannotCommitWrite(
 		)
 	}
 
-	if entry.Index != 1 {
+	// Index 1 is the no-op committed before the leader was isolated.
+	if entry.Index != 2 {
 		t.Fatalf(
-			"expected uncommitted entry index 1, got %d",
+			"expected uncommitted entry index 2, got %d",
 			entry.Index,
 		)
 	}
 
-	if leader.CommitIndex() != 0 {
+	if leader.CommitIndex() != 1 {
 		t.Fatalf(
-			"expected commit index 0, got %d",
+			"expected commit index 1, got %d",
 			leader.CommitIndex(),
 		)
 	}
 
-	if leader.LastApplied() != 0 {
+	if leader.LastApplied() != 1 {
 		t.Fatalf(
-			"expected lastApplied 0, got %d",
+			"expected lastApplied 1, got %d",
 			leader.LastApplied(),
 		)
 	}

@@ -8,19 +8,36 @@ import (
 	"strings"
 )
 
-// Peer identifies a Raft peer and the address at which it accepts RPCs.
+// Peer identifies a Raft peer. Address is its client address; RaftAddress
+// and AdminAddress default to it when the peer serves everything on one port.
 type Peer struct {
-	ID      string `json:"id"`
-	Address string `json:"address"`
-	Role    string `json:"role,omitempty"`
+	ID           string `json:"id"`
+	Address      string `json:"address"`
+	RaftAddress  string `json:"raft_address,omitempty"`
+	AdminAddress string `json:"admin_address,omitempty"`
+	Role         string `json:"role,omitempty"`
+}
+
+// TLSConfig holds PEM files for mutual TLS between peers on the Raft port.
+type TLSConfig struct {
+	CertFile string `json:"cert_file"`
+	KeyFile  string `json:"key_file"`
+	CAFile   string `json:"ca_file"`
 }
 
 // NodeConfig contains the runtime configuration for one ArbiterDB node.
 type NodeConfig struct {
-	NodeID            string `json:"node_id"`
-	Role              string `json:"role,omitempty"`
-	Address           string `json:"address"`
-	MetricsAddress    string `json:"metrics_address,omitempty"`
+	NodeID         string `json:"node_id"`
+	Role           string `json:"role,omitempty"`
+	Address        string `json:"address"`
+	MetricsAddress string `json:"metrics_address,omitempty"`
+	// RaftAddress and AdminAddress move those services off Address.
+	RaftAddress  string     `json:"raft_address,omitempty"`
+	AdminAddress string     `json:"admin_address,omitempty"`
+	TLS          *TLSConfig `json:"tls,omitempty"`
+	// AdminToken, when set, is required as "authorization: Bearer <token>"
+	// on every admin RPC.
+	AdminToken        string `json:"admin_token,omitempty"`
 	Peers             []Peer `json:"peers"`
 	DataDir           string `json:"data_dir"`
 	SnapshotThreshold uint64 `json:"snapshot_threshold"`
@@ -59,8 +76,29 @@ func (c NodeConfig) Validate() error {
 	if strings.TrimSpace(c.DataDir) == "" {
 		return fmt.Errorf("data_dir is required")
 	}
-	if c.MetricsAddress != "" && c.MetricsAddress == c.Address {
-		return fmt.Errorf("metrics_address must differ from address")
+	listeners := map[string]string{}
+	for _, listener := range [][2]string{{"address", c.Address}, {"raft_address", c.RaftAddress}, {"admin_address", c.AdminAddress}, {"metrics_address", c.MetricsAddress}} {
+		if listener[1] == "" {
+			continue
+		}
+		if other, taken := listeners[listener[1]]; taken {
+			return fmt.Errorf("%s must differ from %s", listener[0], other)
+		}
+		listeners[listener[1]] = listener[0]
+	}
+	if c.TLS != nil {
+		if c.TLS.CertFile == "" || c.TLS.KeyFile == "" || c.TLS.CAFile == "" {
+			return fmt.Errorf("tls needs cert_file, key_file and ca_file")
+		}
+		// Peer TLS demands client certificates, which KV clients do not have.
+		if c.RaftAddress == "" {
+			return fmt.Errorf("tls requires a separate raft_address")
+		}
+		for _, peer := range c.Peers {
+			if peer.RaftAddress == "" {
+				return fmt.Errorf("tls requires raft_address for peer %q", peer.ID)
+			}
+		}
 	}
 
 	peerIDs := make(map[string]struct{}, len(c.Peers))

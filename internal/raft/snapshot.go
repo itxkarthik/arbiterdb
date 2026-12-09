@@ -120,12 +120,18 @@ func (n *Node) createSnapshot(index uint64, data []byte) error {
 	if err != nil {
 		return fmt.Errorf("encode snapshot voter configuration: %w", err)
 	}
-	if err := n.snapshotStore.Save(snapshot.Snapshot{
+	peers, err := json.Marshal(n.peers)
+	if err != nil {
+		return fmt.Errorf("encode snapshot peers: %w", err)
+	}
+	saved := snapshot.Snapshot{
 		Metadata:           snapshot.Metadata{LastIncludedIndex: index, LastIncludedTerm: entry.Term},
 		Data:               append([]byte(nil), data...),
 		LearnerRecords:     learnerRecords,
 		VoterConfiguration: voterConfiguration,
-	}); err != nil {
+		Peers:              peers,
+	}
+	if err := n.snapshotStore.Save(saved); err != nil {
 		return fmt.Errorf("save snapshot: %w", err)
 	}
 

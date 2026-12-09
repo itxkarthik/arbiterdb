@@ -95,6 +95,10 @@ func TestRealClusterPromotesLearnerAndRestoresVotersFromSnapshot(t *testing.T) {
 		}
 	}
 
+	// The leader's term no-op shifts the final configuration past the last
+	// snapshot boundary; one more write lets the next snapshot cover it.
+	cluster.put("after-promotion", "covers-final-configuration")
+
 	var leaderSnapshot snapshot.Snapshot
 	eventually(t, 8*time.Second, func() bool {
 		store, err := snapshot.NewFileStore(filepath.Join(cluster.root, "data", leader, "snapshot"))

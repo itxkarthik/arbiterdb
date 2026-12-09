@@ -32,6 +32,8 @@ const (
 	RaftCommandType_RAFT_COMMAND_BEGIN_JOINT_CONFIGURATION RaftCommandType = 4
 	RaftCommandType_RAFT_COMMAND_FINALIZE_CONFIGURATION    RaftCommandType = 5
 	RaftCommandType_RAFT_COMMAND_NOOP                      RaftCommandType = 6
+	// Uses RaftLogEntry.key for the ID of the non-voting member to drop.
+	RaftCommandType_RAFT_COMMAND_REMOVE_MEMBER RaftCommandType = 7
 )
 
 // Enum value maps for RaftCommandType.
@@ -44,6 +46,7 @@ var (
 		4: "RAFT_COMMAND_BEGIN_JOINT_CONFIGURATION",
 		5: "RAFT_COMMAND_FINALIZE_CONFIGURATION",
 		6: "RAFT_COMMAND_NOOP",
+		7: "RAFT_COMMAND_REMOVE_MEMBER",
 	}
 	RaftCommandType_value = map[string]int32{
 		"RAFT_COMMAND_UNKNOWN":                   0,
@@ -53,6 +56,7 @@ var (
 		"RAFT_COMMAND_BEGIN_JOINT_CONFIGURATION": 4,
 		"RAFT_COMMAND_FINALIZE_CONFIGURATION":    5,
 		"RAFT_COMMAND_NOOP":                      6,
+		"RAFT_COMMAND_REMOVE_MEMBER":             7,
 	}
 )
 
@@ -1017,19 +1021,110 @@ func (x *PromoteLearnerResponse) GetSuccess() bool {
 	return false
 }
 
-type RequestVoteRequest struct {
+type RemoveMemberRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Term          uint64                 `protobuf:"varint,1,opt,name=term,proto3" json:"term,omitempty"`
-	CandidateId   string                 `protobuf:"bytes,2,opt,name=candidate_id,json=candidateId,proto3" json:"candidate_id,omitempty"`
-	LastLogIndex  uint64                 `protobuf:"varint,3,opt,name=last_log_index,json=lastLogIndex,proto3" json:"last_log_index,omitempty"`
-	LastLogTerm   uint64                 `protobuf:"varint,4,opt,name=last_log_term,json=lastLogTerm,proto3" json:"last_log_term,omitempty"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RemoveMemberRequest) Reset() {
+	*x = RemoveMemberRequest{}
+	mi := &file_api_kv_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RemoveMemberRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RemoveMemberRequest) ProtoMessage() {}
+
+func (x *RemoveMemberRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_api_kv_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RemoveMemberRequest.ProtoReflect.Descriptor instead.
+func (*RemoveMemberRequest) Descriptor() ([]byte, []int) {
+	return file_api_kv_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *RemoveMemberRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+type RemoveMemberResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Success       bool                   `protobuf:"varint,1,opt,name=success,proto3" json:"success,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RemoveMemberResponse) Reset() {
+	*x = RemoveMemberResponse{}
+	mi := &file_api_kv_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RemoveMemberResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RemoveMemberResponse) ProtoMessage() {}
+
+func (x *RemoveMemberResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_api_kv_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RemoveMemberResponse.ProtoReflect.Descriptor instead.
+func (*RemoveMemberResponse) Descriptor() ([]byte, []int) {
+	return file_api_kv_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *RemoveMemberResponse) GetSuccess() bool {
+	if x != nil {
+		return x.Success
+	}
+	return false
+}
+
+type RequestVoteRequest struct {
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	Term         uint64                 `protobuf:"varint,1,opt,name=term,proto3" json:"term,omitempty"`
+	CandidateId  string                 `protobuf:"bytes,2,opt,name=candidate_id,json=candidateId,proto3" json:"candidate_id,omitempty"`
+	LastLogIndex uint64                 `protobuf:"varint,3,opt,name=last_log_index,json=lastLogIndex,proto3" json:"last_log_index,omitempty"`
+	LastLogTerm  uint64                 `protobuf:"varint,4,opt,name=last_log_term,json=lastLogTerm,proto3" json:"last_log_term,omitempty"`
+	// pre_vote asks whether the vote would be granted, without changing any
+	// term or vote; a node only campaigns after a quorum says yes.
+	PreVote       bool `protobuf:"varint,5,opt,name=pre_vote,json=preVote,proto3" json:"pre_vote,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RequestVoteRequest) Reset() {
 	*x = RequestVoteRequest{}
-	mi := &file_api_kv_proto_msgTypes[17]
+	mi := &file_api_kv_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1041,7 +1136,7 @@ func (x *RequestVoteRequest) String() string {
 func (*RequestVoteRequest) ProtoMessage() {}
 
 func (x *RequestVoteRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_kv_proto_msgTypes[17]
+	mi := &file_api_kv_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1054,7 +1149,7 @@ func (x *RequestVoteRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RequestVoteRequest.ProtoReflect.Descriptor instead.
 func (*RequestVoteRequest) Descriptor() ([]byte, []int) {
-	return file_api_kv_proto_rawDescGZIP(), []int{17}
+	return file_api_kv_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *RequestVoteRequest) GetTerm() uint64 {
@@ -1085,6 +1180,13 @@ func (x *RequestVoteRequest) GetLastLogTerm() uint64 {
 	return 0
 }
 
+func (x *RequestVoteRequest) GetPreVote() bool {
+	if x != nil {
+		return x.PreVote
+	}
+	return false
+}
+
 type RequestVoteResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Term          uint64                 `protobuf:"varint,1,opt,name=term,proto3" json:"term,omitempty"`
@@ -1095,7 +1197,7 @@ type RequestVoteResponse struct {
 
 func (x *RequestVoteResponse) Reset() {
 	*x = RequestVoteResponse{}
-	mi := &file_api_kv_proto_msgTypes[18]
+	mi := &file_api_kv_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1107,7 +1209,7 @@ func (x *RequestVoteResponse) String() string {
 func (*RequestVoteResponse) ProtoMessage() {}
 
 func (x *RequestVoteResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_kv_proto_msgTypes[18]
+	mi := &file_api_kv_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1120,7 +1222,7 @@ func (x *RequestVoteResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RequestVoteResponse.ProtoReflect.Descriptor instead.
 func (*RequestVoteResponse) Descriptor() ([]byte, []int) {
-	return file_api_kv_proto_rawDescGZIP(), []int{18}
+	return file_api_kv_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *RequestVoteResponse) GetTerm() uint64 {
@@ -1151,7 +1253,7 @@ type RaftLogEntry struct {
 
 func (x *RaftLogEntry) Reset() {
 	*x = RaftLogEntry{}
-	mi := &file_api_kv_proto_msgTypes[19]
+	mi := &file_api_kv_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1163,7 +1265,7 @@ func (x *RaftLogEntry) String() string {
 func (*RaftLogEntry) ProtoMessage() {}
 
 func (x *RaftLogEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_api_kv_proto_msgTypes[19]
+	mi := &file_api_kv_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1176,7 +1278,7 @@ func (x *RaftLogEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RaftLogEntry.ProtoReflect.Descriptor instead.
 func (*RaftLogEntry) Descriptor() ([]byte, []int) {
-	return file_api_kv_proto_rawDescGZIP(), []int{19}
+	return file_api_kv_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *RaftLogEntry) GetIndex() uint64 {
@@ -1235,7 +1337,7 @@ type AppendEntriesRequest struct {
 
 func (x *AppendEntriesRequest) Reset() {
 	*x = AppendEntriesRequest{}
-	mi := &file_api_kv_proto_msgTypes[20]
+	mi := &file_api_kv_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1247,7 +1349,7 @@ func (x *AppendEntriesRequest) String() string {
 func (*AppendEntriesRequest) ProtoMessage() {}
 
 func (x *AppendEntriesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_kv_proto_msgTypes[20]
+	mi := &file_api_kv_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1260,7 +1362,7 @@ func (x *AppendEntriesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AppendEntriesRequest.ProtoReflect.Descriptor instead.
 func (*AppendEntriesRequest) Descriptor() ([]byte, []int) {
-	return file_api_kv_proto_rawDescGZIP(), []int{20}
+	return file_api_kv_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *AppendEntriesRequest) GetTerm() uint64 {
@@ -1319,7 +1421,7 @@ type AppendEntriesResponse struct {
 
 func (x *AppendEntriesResponse) Reset() {
 	*x = AppendEntriesResponse{}
-	mi := &file_api_kv_proto_msgTypes[21]
+	mi := &file_api_kv_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1331,7 +1433,7 @@ func (x *AppendEntriesResponse) String() string {
 func (*AppendEntriesResponse) ProtoMessage() {}
 
 func (x *AppendEntriesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_kv_proto_msgTypes[21]
+	mi := &file_api_kv_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1344,7 +1446,7 @@ func (x *AppendEntriesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AppendEntriesResponse.ProtoReflect.Descriptor instead.
 func (*AppendEntriesResponse) Descriptor() ([]byte, []int) {
-	return file_api_kv_proto_rawDescGZIP(), []int{21}
+	return file_api_kv_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *AppendEntriesResponse) GetTerm() uint64 {
@@ -1386,13 +1488,15 @@ type InstallSnapshotRequest struct {
 	LearnerRecords []byte `protobuf:"bytes,6,opt,name=learner_records,json=learnerRecords,proto3" json:"learner_records,omitempty"`
 	// Opaque JSON committed voter configuration managed by the Raft core.
 	VoterConfiguration []byte `protobuf:"bytes,7,opt,name=voter_configuration,json=voterConfiguration,proto3" json:"voter_configuration,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// Opaque JSON list of peer IDs managed by the Raft core.
+	Peers         []byte `protobuf:"bytes,8,opt,name=peers,proto3" json:"peers,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *InstallSnapshotRequest) Reset() {
 	*x = InstallSnapshotRequest{}
-	mi := &file_api_kv_proto_msgTypes[22]
+	mi := &file_api_kv_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1404,7 +1508,7 @@ func (x *InstallSnapshotRequest) String() string {
 func (*InstallSnapshotRequest) ProtoMessage() {}
 
 func (x *InstallSnapshotRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_kv_proto_msgTypes[22]
+	mi := &file_api_kv_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1417,7 +1521,7 @@ func (x *InstallSnapshotRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InstallSnapshotRequest.ProtoReflect.Descriptor instead.
 func (*InstallSnapshotRequest) Descriptor() ([]byte, []int) {
-	return file_api_kv_proto_rawDescGZIP(), []int{22}
+	return file_api_kv_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *InstallSnapshotRequest) GetTerm() uint64 {
@@ -1469,6 +1573,13 @@ func (x *InstallSnapshotRequest) GetVoterConfiguration() []byte {
 	return nil
 }
 
+func (x *InstallSnapshotRequest) GetPeers() []byte {
+	if x != nil {
+		return x.Peers
+	}
+	return nil
+}
+
 type InstallSnapshotResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Term          uint64                 `protobuf:"varint,1,opt,name=term,proto3" json:"term,omitempty"`
@@ -1478,7 +1589,7 @@ type InstallSnapshotResponse struct {
 
 func (x *InstallSnapshotResponse) Reset() {
 	*x = InstallSnapshotResponse{}
-	mi := &file_api_kv_proto_msgTypes[23]
+	mi := &file_api_kv_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1490,7 +1601,7 @@ func (x *InstallSnapshotResponse) String() string {
 func (*InstallSnapshotResponse) ProtoMessage() {}
 
 func (x *InstallSnapshotResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_kv_proto_msgTypes[23]
+	mi := &file_api_kv_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1503,7 +1614,7 @@ func (x *InstallSnapshotResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InstallSnapshotResponse.ProtoReflect.Descriptor instead.
 func (*InstallSnapshotResponse) Descriptor() ([]byte, []int) {
-	return file_api_kv_proto_rawDescGZIP(), []int{23}
+	return file_api_kv_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *InstallSnapshotResponse) GetTerm() uint64 {
@@ -1511,6 +1622,133 @@ func (x *InstallSnapshotResponse) GetTerm() uint64 {
 		return x.Term
 	}
 	return 0
+}
+
+// Every chunk repeats the header fields; offset is where data starts in the
+// snapshot. The final chunk sets done and carries the rest.
+type InstallSnapshotChunk struct {
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	Term              uint64                 `protobuf:"varint,1,opt,name=term,proto3" json:"term,omitempty"`
+	LeaderId          string                 `protobuf:"bytes,2,opt,name=leader_id,json=leaderId,proto3" json:"leader_id,omitempty"`
+	LastIncludedIndex uint64                 `protobuf:"varint,3,opt,name=last_included_index,json=lastIncludedIndex,proto3" json:"last_included_index,omitempty"`
+	LastIncludedTerm  uint64                 `protobuf:"varint,4,opt,name=last_included_term,json=lastIncludedTerm,proto3" json:"last_included_term,omitempty"`
+	Offset            uint64                 `protobuf:"varint,5,opt,name=offset,proto3" json:"offset,omitempty"`
+	Data              []byte                 `protobuf:"bytes,6,opt,name=data,proto3" json:"data,omitempty"`
+	Done              bool                   `protobuf:"varint,7,opt,name=done,proto3" json:"done,omitempty"`
+	// Hex SHA-256 of the complete snapshot data (final chunk only).
+	Checksum           string `protobuf:"bytes,8,opt,name=checksum,proto3" json:"checksum,omitempty"`
+	LearnerRecords     []byte `protobuf:"bytes,9,opt,name=learner_records,json=learnerRecords,proto3" json:"learner_records,omitempty"`
+	VoterConfiguration []byte `protobuf:"bytes,10,opt,name=voter_configuration,json=voterConfiguration,proto3" json:"voter_configuration,omitempty"`
+	Peers              []byte `protobuf:"bytes,11,opt,name=peers,proto3" json:"peers,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
+}
+
+func (x *InstallSnapshotChunk) Reset() {
+	*x = InstallSnapshotChunk{}
+	mi := &file_api_kv_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InstallSnapshotChunk) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InstallSnapshotChunk) ProtoMessage() {}
+
+func (x *InstallSnapshotChunk) ProtoReflect() protoreflect.Message {
+	mi := &file_api_kv_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InstallSnapshotChunk.ProtoReflect.Descriptor instead.
+func (*InstallSnapshotChunk) Descriptor() ([]byte, []int) {
+	return file_api_kv_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *InstallSnapshotChunk) GetTerm() uint64 {
+	if x != nil {
+		return x.Term
+	}
+	return 0
+}
+
+func (x *InstallSnapshotChunk) GetLeaderId() string {
+	if x != nil {
+		return x.LeaderId
+	}
+	return ""
+}
+
+func (x *InstallSnapshotChunk) GetLastIncludedIndex() uint64 {
+	if x != nil {
+		return x.LastIncludedIndex
+	}
+	return 0
+}
+
+func (x *InstallSnapshotChunk) GetLastIncludedTerm() uint64 {
+	if x != nil {
+		return x.LastIncludedTerm
+	}
+	return 0
+}
+
+func (x *InstallSnapshotChunk) GetOffset() uint64 {
+	if x != nil {
+		return x.Offset
+	}
+	return 0
+}
+
+func (x *InstallSnapshotChunk) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
+func (x *InstallSnapshotChunk) GetDone() bool {
+	if x != nil {
+		return x.Done
+	}
+	return false
+}
+
+func (x *InstallSnapshotChunk) GetChecksum() string {
+	if x != nil {
+		return x.Checksum
+	}
+	return ""
+}
+
+func (x *InstallSnapshotChunk) GetLearnerRecords() []byte {
+	if x != nil {
+		return x.LearnerRecords
+	}
+	return nil
+}
+
+func (x *InstallSnapshotChunk) GetVoterConfiguration() []byte {
+	if x != nil {
+		return x.VoterConfiguration
+	}
+	return nil
+}
+
+func (x *InstallSnapshotChunk) GetPeers() []byte {
+	if x != nil {
+		return x.Peers
+	}
+	return nil
 }
 
 var File_api_kv_proto protoreflect.FileDescriptor
@@ -1580,12 +1818,17 @@ const file_api_kv_proto_rawDesc = "" +
 	"\x15PromoteLearnerRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"2\n" +
 	"\x16PromoteLearnerResponse\x12\x18\n" +
-	"\asuccess\x18\x01 \x01(\bR\asuccess\"\x95\x01\n" +
+	"\asuccess\x18\x01 \x01(\bR\asuccess\"%\n" +
+	"\x13RemoveMemberRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\"0\n" +
+	"\x14RemoveMemberResponse\x12\x18\n" +
+	"\asuccess\x18\x01 \x01(\bR\asuccess\"\xb0\x01\n" +
 	"\x12RequestVoteRequest\x12\x12\n" +
 	"\x04term\x18\x01 \x01(\x04R\x04term\x12!\n" +
 	"\fcandidate_id\x18\x02 \x01(\tR\vcandidateId\x12$\n" +
 	"\x0elast_log_index\x18\x03 \x01(\x04R\flastLogIndex\x12\"\n" +
-	"\rlast_log_term\x18\x04 \x01(\x04R\vlastLogTerm\"L\n" +
+	"\rlast_log_term\x18\x04 \x01(\x04R\vlastLogTerm\x12\x19\n" +
+	"\bpre_vote\x18\x05 \x01(\bR\apreVote\"L\n" +
 	"\x13RequestVoteResponse\x12\x12\n" +
 	"\x04term\x18\x01 \x01(\x04R\x04term\x12!\n" +
 	"\fvote_granted\x18\x02 \x01(\bR\vvoteGranted\"\xb8\x01\n" +
@@ -1608,7 +1851,7 @@ const file_api_kv_proto_rawDesc = "" +
 	"\x04term\x18\x01 \x01(\x04R\x04term\x12\x18\n" +
 	"\asuccess\x18\x02 \x01(\bR\asuccess\x12%\n" +
 	"\x0econflict_index\x18\x03 \x01(\x04R\rconflictIndex\x12#\n" +
-	"\rconflict_term\x18\x04 \x01(\x04R\fconflictTerm\"\x95\x02\n" +
+	"\rconflict_term\x18\x04 \x01(\x04R\fconflictTerm\"\xab\x02\n" +
 	"\x16InstallSnapshotRequest\x12\x12\n" +
 	"\x04term\x18\x01 \x01(\x04R\x04term\x12\x1b\n" +
 	"\tleader_id\x18\x02 \x01(\tR\bleaderId\x12.\n" +
@@ -1616,9 +1859,23 @@ const file_api_kv_proto_rawDesc = "" +
 	"\x12last_included_term\x18\x04 \x01(\x04R\x10lastIncludedTerm\x12\x12\n" +
 	"\x04data\x18\x05 \x01(\fR\x04data\x12'\n" +
 	"\x0flearner_records\x18\x06 \x01(\fR\x0elearnerRecords\x12/\n" +
-	"\x13voter_configuration\x18\a \x01(\fR\x12voterConfiguration\"-\n" +
+	"\x13voter_configuration\x18\a \x01(\fR\x12voterConfiguration\x12\x14\n" +
+	"\x05peers\x18\b \x01(\fR\x05peers\"-\n" +
 	"\x17InstallSnapshotResponse\x12\x12\n" +
-	"\x04term\x18\x01 \x01(\x04R\x04term*\xe4\x01\n" +
+	"\x04term\x18\x01 \x01(\x04R\x04term\"\xf1\x02\n" +
+	"\x14InstallSnapshotChunk\x12\x12\n" +
+	"\x04term\x18\x01 \x01(\x04R\x04term\x12\x1b\n" +
+	"\tleader_id\x18\x02 \x01(\tR\bleaderId\x12.\n" +
+	"\x13last_included_index\x18\x03 \x01(\x04R\x11lastIncludedIndex\x12,\n" +
+	"\x12last_included_term\x18\x04 \x01(\x04R\x10lastIncludedTerm\x12\x16\n" +
+	"\x06offset\x18\x05 \x01(\x04R\x06offset\x12\x12\n" +
+	"\x04data\x18\x06 \x01(\fR\x04data\x12\x12\n" +
+	"\x04done\x18\a \x01(\bR\x04done\x12\x1a\n" +
+	"\bchecksum\x18\b \x01(\tR\bchecksum\x12'\n" +
+	"\x0flearner_records\x18\t \x01(\fR\x0elearnerRecords\x12/\n" +
+	"\x13voter_configuration\x18\n" +
+	" \x01(\fR\x12voterConfiguration\x12\x14\n" +
+	"\x05peers\x18\v \x01(\fR\x05peers*\x84\x02\n" +
 	"\x0fRaftCommandType\x12\x18\n" +
 	"\x14RAFT_COMMAND_UNKNOWN\x10\x00\x12\x14\n" +
 	"\x10RAFT_COMMAND_PUT\x10\x01\x12\x17\n" +
@@ -1626,22 +1883,25 @@ const file_api_kv_proto_rawDesc = "" +
 	"\x18RAFT_COMMAND_ADD_LEARNER\x10\x03\x12*\n" +
 	"&RAFT_COMMAND_BEGIN_JOINT_CONFIGURATION\x10\x04\x12'\n" +
 	"#RAFT_COMMAND_FINALIZE_CONFIGURATION\x10\x05\x12\x15\n" +
-	"\x11RAFT_COMMAND_NOOP\x10\x062\xc5\x01\n" +
+	"\x11RAFT_COMMAND_NOOP\x10\x06\x12\x1e\n" +
+	"\x1aRAFT_COMMAND_REMOVE_MEMBER\x10\a2\xc5\x01\n" +
 	"\tKVService\x12(\n" +
 	"\x03Get\x12\x0f.api.GetRequest\x1a\x10.api.GetResponse\x12(\n" +
 	"\x03Put\x12\x0f.api.PutRequest\x1a\x10.api.PutResponse\x121\n" +
 	"\x06Delete\x12\x12.api.DeleteRequest\x1a\x13.api.DeleteResponse\x121\n" +
-	"\x06Status\x12\x12.api.StatusRequest\x1a\x13.api.StatusResponse2\x9c\x02\n" +
+	"\x06Status\x12\x12.api.StatusRequest\x1a\x13.api.StatusResponse2\xe1\x02\n" +
 	"\fAdminService\x12@\n" +
 	"\vListMembers\x12\x17.api.ListMembersRequest\x1a\x18.api.ListMembersResponse\x12=\n" +
 	"\n" +
 	"AddLearner\x12\x16.api.AddLearnerRequest\x1a\x17.api.AddLearnerResponse\x12@\n" +
 	"\vWaitLearner\x12\x17.api.WaitLearnerRequest\x1a\x18.api.WaitLearnerResponse\x12I\n" +
-	"\x0ePromoteLearner\x12\x1a.api.PromoteLearnerRequest\x1a\x1b.api.PromoteLearnerResponse2\xe5\x01\n" +
+	"\x0ePromoteLearner\x12\x1a.api.PromoteLearnerRequest\x1a\x1b.api.PromoteLearnerResponse\x12C\n" +
+	"\fRemoveMember\x12\x18.api.RemoveMemberRequest\x1a\x19.api.RemoveMemberResponse2\xb9\x02\n" +
 	"\vRaftService\x12@\n" +
 	"\vRequestVote\x12\x17.api.RequestVoteRequest\x1a\x18.api.RequestVoteResponse\x12F\n" +
 	"\rAppendEntries\x12\x19.api.AppendEntriesRequest\x1a\x1a.api.AppendEntriesResponse\x12L\n" +
-	"\x0fInstallSnapshot\x12\x1b.api.InstallSnapshotRequest\x1a\x1c.api.InstallSnapshotResponseB%Z#github.com/itxkarthik/arbiterdb/apib\x06proto3"
+	"\x0fInstallSnapshot\x12\x1b.api.InstallSnapshotRequest\x1a\x1c.api.InstallSnapshotResponse\x12R\n" +
+	"\x15InstallSnapshotStream\x12\x19.api.InstallSnapshotChunk\x1a\x1c.api.InstallSnapshotResponse(\x01B%Z#github.com/itxkarthik/arbiterdb/apib\x06proto3"
 
 var (
 	file_api_kv_proto_rawDescOnce sync.Once
@@ -1656,7 +1916,7 @@ func file_api_kv_proto_rawDescGZIP() []byte {
 }
 
 var file_api_kv_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_api_kv_proto_msgTypes = make([]protoimpl.MessageInfo, 24)
+var file_api_kv_proto_msgTypes = make([]protoimpl.MessageInfo, 27)
 var file_api_kv_proto_goTypes = []any{
 	(RaftCommandType)(0),            // 0: api.RaftCommandType
 	(*GetRequest)(nil),              // 1: api.GetRequest
@@ -1676,18 +1936,21 @@ var file_api_kv_proto_goTypes = []any{
 	(*WaitLearnerResponse)(nil),     // 15: api.WaitLearnerResponse
 	(*PromoteLearnerRequest)(nil),   // 16: api.PromoteLearnerRequest
 	(*PromoteLearnerResponse)(nil),  // 17: api.PromoteLearnerResponse
-	(*RequestVoteRequest)(nil),      // 18: api.RequestVoteRequest
-	(*RequestVoteResponse)(nil),     // 19: api.RequestVoteResponse
-	(*RaftLogEntry)(nil),            // 20: api.RaftLogEntry
-	(*AppendEntriesRequest)(nil),    // 21: api.AppendEntriesRequest
-	(*AppendEntriesResponse)(nil),   // 22: api.AppendEntriesResponse
-	(*InstallSnapshotRequest)(nil),  // 23: api.InstallSnapshotRequest
-	(*InstallSnapshotResponse)(nil), // 24: api.InstallSnapshotResponse
+	(*RemoveMemberRequest)(nil),     // 18: api.RemoveMemberRequest
+	(*RemoveMemberResponse)(nil),    // 19: api.RemoveMemberResponse
+	(*RequestVoteRequest)(nil),      // 20: api.RequestVoteRequest
+	(*RequestVoteResponse)(nil),     // 21: api.RequestVoteResponse
+	(*RaftLogEntry)(nil),            // 22: api.RaftLogEntry
+	(*AppendEntriesRequest)(nil),    // 23: api.AppendEntriesRequest
+	(*AppendEntriesResponse)(nil),   // 24: api.AppendEntriesResponse
+	(*InstallSnapshotRequest)(nil),  // 25: api.InstallSnapshotRequest
+	(*InstallSnapshotResponse)(nil), // 26: api.InstallSnapshotResponse
+	(*InstallSnapshotChunk)(nil),    // 27: api.InstallSnapshotChunk
 }
 var file_api_kv_proto_depIdxs = []int32{
 	10, // 0: api.ListMembersResponse.members:type_name -> api.Member
 	0,  // 1: api.RaftLogEntry.command_type:type_name -> api.RaftCommandType
-	20, // 2: api.AppendEntriesRequest.entries:type_name -> api.RaftLogEntry
+	22, // 2: api.AppendEntriesRequest.entries:type_name -> api.RaftLogEntry
 	1,  // 3: api.KVService.Get:input_type -> api.GetRequest
 	3,  // 4: api.KVService.Put:input_type -> api.PutRequest
 	5,  // 5: api.KVService.Delete:input_type -> api.DeleteRequest
@@ -1696,22 +1959,26 @@ var file_api_kv_proto_depIdxs = []int32{
 	12, // 8: api.AdminService.AddLearner:input_type -> api.AddLearnerRequest
 	14, // 9: api.AdminService.WaitLearner:input_type -> api.WaitLearnerRequest
 	16, // 10: api.AdminService.PromoteLearner:input_type -> api.PromoteLearnerRequest
-	18, // 11: api.RaftService.RequestVote:input_type -> api.RequestVoteRequest
-	21, // 12: api.RaftService.AppendEntries:input_type -> api.AppendEntriesRequest
-	23, // 13: api.RaftService.InstallSnapshot:input_type -> api.InstallSnapshotRequest
-	2,  // 14: api.KVService.Get:output_type -> api.GetResponse
-	4,  // 15: api.KVService.Put:output_type -> api.PutResponse
-	6,  // 16: api.KVService.Delete:output_type -> api.DeleteResponse
-	8,  // 17: api.KVService.Status:output_type -> api.StatusResponse
-	11, // 18: api.AdminService.ListMembers:output_type -> api.ListMembersResponse
-	13, // 19: api.AdminService.AddLearner:output_type -> api.AddLearnerResponse
-	15, // 20: api.AdminService.WaitLearner:output_type -> api.WaitLearnerResponse
-	17, // 21: api.AdminService.PromoteLearner:output_type -> api.PromoteLearnerResponse
-	19, // 22: api.RaftService.RequestVote:output_type -> api.RequestVoteResponse
-	22, // 23: api.RaftService.AppendEntries:output_type -> api.AppendEntriesResponse
-	24, // 24: api.RaftService.InstallSnapshot:output_type -> api.InstallSnapshotResponse
-	14, // [14:25] is the sub-list for method output_type
-	3,  // [3:14] is the sub-list for method input_type
+	18, // 11: api.AdminService.RemoveMember:input_type -> api.RemoveMemberRequest
+	20, // 12: api.RaftService.RequestVote:input_type -> api.RequestVoteRequest
+	23, // 13: api.RaftService.AppendEntries:input_type -> api.AppendEntriesRequest
+	25, // 14: api.RaftService.InstallSnapshot:input_type -> api.InstallSnapshotRequest
+	27, // 15: api.RaftService.InstallSnapshotStream:input_type -> api.InstallSnapshotChunk
+	2,  // 16: api.KVService.Get:output_type -> api.GetResponse
+	4,  // 17: api.KVService.Put:output_type -> api.PutResponse
+	6,  // 18: api.KVService.Delete:output_type -> api.DeleteResponse
+	8,  // 19: api.KVService.Status:output_type -> api.StatusResponse
+	11, // 20: api.AdminService.ListMembers:output_type -> api.ListMembersResponse
+	13, // 21: api.AdminService.AddLearner:output_type -> api.AddLearnerResponse
+	15, // 22: api.AdminService.WaitLearner:output_type -> api.WaitLearnerResponse
+	17, // 23: api.AdminService.PromoteLearner:output_type -> api.PromoteLearnerResponse
+	19, // 24: api.AdminService.RemoveMember:output_type -> api.RemoveMemberResponse
+	21, // 25: api.RaftService.RequestVote:output_type -> api.RequestVoteResponse
+	24, // 26: api.RaftService.AppendEntries:output_type -> api.AppendEntriesResponse
+	26, // 27: api.RaftService.InstallSnapshot:output_type -> api.InstallSnapshotResponse
+	26, // 28: api.RaftService.InstallSnapshotStream:output_type -> api.InstallSnapshotResponse
+	16, // [16:29] is the sub-list for method output_type
+	3,  // [3:16] is the sub-list for method input_type
 	3,  // [3:3] is the sub-list for extension type_name
 	3,  // [3:3] is the sub-list for extension extendee
 	0,  // [0:3] is the sub-list for field type_name
@@ -1728,7 +1995,7 @@ func file_api_kv_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_api_kv_proto_rawDesc), len(file_api_kv_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   24,
+			NumMessages:   27,
 			NumExtensions: 0,
 			NumServices:   3,
 		},

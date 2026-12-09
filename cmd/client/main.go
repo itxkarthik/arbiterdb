@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/itxkarthik/arbiterdb/internal/transport"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
 
@@ -24,7 +25,8 @@ func main() {
 
 func run() error {
 	flags := flag.NewFlagSet("client", flag.ContinueOnError)
-	nodesFlag := flags.String("nodes", "localhost:8080", "comma-separated node addresses")
+	nodesFlag := flags.String("nodes", "localhost:8080", "comma-separated node addresses (admin addresses for admin commands)")
+	tokenFlag := flags.String("token", os.Getenv("ARBITERDB_ADMIN_TOKEN"), "admin bearer token (default $ARBITERDB_ADMIN_TOKEN)")
 	if err := flags.Parse(os.Args[1:]); err != nil {
 		return err
 	}
@@ -40,7 +42,7 @@ func run() error {
 
 	timeout := 3 * time.Second
 	var learnerID string
-	if strings.EqualFold(args[0], "WAIT-LEARNER") || strings.EqualFold(args[0], "PROMOTE-LEARNER") {
+	if strings.EqualFold(args[0], "WAIT-LEARNER") || strings.EqualFold(args[0], "PROMOTE-LEARNER") || strings.EqualFold(args[0], "REMOVE-MEMBER") {
 		learnerID, timeout, err = parseLearnerCommand(args[1:], strings.ToUpper(args[0]))
 		if err != nil {
 			return err
@@ -48,6 +50,9 @@ func run() error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
+	if *tokenFlag != "" {
+		ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+*tokenFlag)
+	}
 
 	switch strings.ToUpper(args[0]) {
 	case "PUT":
@@ -139,6 +144,16 @@ func run() error {
 			return formatRPCError(err)
 		}
 		fmt.Println("PROMOTE-LEARNER operation succeeded")
+	case "REMOVE-MEMBER":
+		client, err := transport.NewClusterClient(nodes)
+		if err != nil {
+			return err
+		}
+		defer client.Close()
+		if err := client.RemoveMember(ctx, learnerID); err != nil {
+			return formatRPCError(err)
+		}
+		fmt.Println("REMOVE-MEMBER operation succeeded")
 	case "ADD-LEARNER":
 		client, err := transport.NewClusterClient(nodes)
 		if err != nil {
@@ -208,7 +223,7 @@ func printStatus(ctx context.Context, nodes []string) error {
 
 func validateCommand(args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: client [--nodes address[,address...]] PUT key value | GET key | DELETE key | STATUS | MEMBERS | ADD-LEARNER nodeID address | WAIT-LEARNER nodeID [--timeout 30s] | PROMOTE-LEARNER nodeID [--timeout 30s]")
+		return fmt.Errorf("usage: client [--nodes address[,address...]] [--token admin-token] PUT key value | GET key | DELETE key | STATUS | MEMBERS | ADD-LEARNER nodeID address | WAIT-LEARNER nodeID [--timeout 30s] | PROMOTE-LEARNER nodeID [--timeout 30s] | REMOVE-MEMBER nodeID [--timeout 30s]")
 	}
 
 	switch strings.ToUpper(args[0]) {
@@ -228,7 +243,7 @@ func validateCommand(args []string) error {
 		if len(args) != 1 {
 			return fmt.Errorf("usage: client %s", strings.ToUpper(args[0]))
 		}
-	case "WAIT-LEARNER", "PROMOTE-LEARNER":
+	case "WAIT-LEARNER", "PROMOTE-LEARNER", "REMOVE-MEMBER":
 		_, _, err := parseLearnerCommand(args[1:], strings.ToUpper(args[0]))
 		return err
 	case "ADD-LEARNER":

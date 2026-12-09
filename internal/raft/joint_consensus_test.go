@@ -9,6 +9,9 @@ import (
 type jointVoteTransport map[string]bool
 
 func (tr jointVoteTransport) RequestVote(_ context.Context, peer string, request RequestVoteRequest) (RequestVoteResponse, error) {
+	if request.PreVote {
+		return RequestVoteResponse{Term: request.Term - 1, VoteGranted: true}, nil
+	}
 	return RequestVoteResponse{Term: request.Term, VoteGranted: tr[peer]}, nil
 }
 

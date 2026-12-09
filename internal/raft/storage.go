@@ -40,6 +40,9 @@ type FileStorage struct {
 	statePath      string
 	logPath        string
 	membershipPath string
+	// logFile is the append handle for logPath, kept open so an append costs
+	// one write and one fsync. Replacing the file drops it (closeLogLocked).
+	logFile *os.File
 }
 
 func NewFileStorage(directory string) (*FileStorage, error) {
@@ -285,7 +288,27 @@ func (s *FileStorage) SaveLog(entries []LogEntry) error {
 	if err != nil {
 		return err
 	}
+	s.closeLogLocked()
 	return writeFileAtomic(s.logPath, data)
+}
+
+// Close releases the log append handle; a later append reopens the file.
+func (s *FileStorage) Close() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.logFile == nil {
+		return nil
+	}
+	err := s.logFile.Close()
+	s.logFile = nil
+	return err
+}
+
+func (s *FileStorage) closeLogLocked() {
+	if s.logFile != nil {
+		_ = s.logFile.Close()
+		s.logFile = nil
+	}
 }
 
 // AppendLog durably appends a batch using one write and one fsync. The log is
@@ -301,26 +324,26 @@ func (s *FileStorage) AppendLog(entries []LogEntry) error {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := os.MkdirAll(filepath.Dir(s.logPath), 0o755); err != nil {
-		return err
+	if s.logFile == nil {
+		// NewFileStorage created the directory.
+		file, err := os.OpenFile(s.logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+		if err != nil {
+			return err
+		}
+		s.logFile = file
 	}
-	file, err := os.OpenFile(s.logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
-	if err != nil {
-		return err
-	}
-	written, writeErr := file.Write(data)
+	written, writeErr := s.logFile.Write(data)
 	if writeErr == nil && written != len(data) {
 		writeErr = errors.New("short Raft log write")
 	}
+	if writeErr == nil {
+		writeErr = s.logFile.Sync()
+	}
 	if writeErr != nil {
-		_ = file.Close()
+		s.closeLogLocked()
 		return writeErr
 	}
-	if err := file.Sync(); err != nil {
-		_ = file.Close()
-		return err
-	}
-	return file.Close()
+	return nil
 }
 
 func (s *FileStorage) LoadLog() ([]LogEntry, error) {
@@ -350,6 +373,7 @@ func (s *FileStorage) LoadLog() ([]LogEntry, error) {
 		if err != nil {
 			return nil, err
 		}
+		s.closeLogLocked()
 		if err := writeFileAtomic(s.logPath, migrated); err != nil {
 			return nil, err
 		}
@@ -361,6 +385,7 @@ func (s *FileStorage) LoadLog() ([]LogEntry, error) {
 	// never acknowledged. Truncate it on disk so later appends stay contiguous.
 	if end := bytes.LastIndexByte(data, '\n'); end != len(data)-1 {
 		data = data[:end+1]
+		s.closeLogLocked()
 		if err := writeFileAtomic(s.logPath, data); err != nil {
 			return nil, fmt.Errorf("truncate torn Raft log tail: %w", err)
 		}

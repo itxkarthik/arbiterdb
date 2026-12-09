@@ -239,6 +239,7 @@ const (
 	AdminService_AddLearner_FullMethodName     = "/api.AdminService/AddLearner"
 	AdminService_WaitLearner_FullMethodName    = "/api.AdminService/WaitLearner"
 	AdminService_PromoteLearner_FullMethodName = "/api.AdminService/PromoteLearner"
+	AdminService_RemoveMember_FullMethodName   = "/api.AdminService/RemoveMember"
 )
 
 // AdminServiceClient is the client API for AdminService service.
@@ -251,6 +252,8 @@ type AdminServiceClient interface {
 	WaitLearner(ctx context.Context, in *WaitLearnerRequest, opts ...grpc.CallOption) (*WaitLearnerResponse, error)
 	// Promotes a caught-up learner through joint consensus.
 	PromoteLearner(ctx context.Context, in *PromoteLearnerRequest, opts ...grpc.CallOption) (*PromoteLearnerResponse, error)
+	// Removes a voter (through joint consensus) or a learner.
+	RemoveMember(ctx context.Context, in *RemoveMemberRequest, opts ...grpc.CallOption) (*RemoveMemberResponse, error)
 }
 
 type adminServiceClient struct {
@@ -301,6 +304,16 @@ func (c *adminServiceClient) PromoteLearner(ctx context.Context, in *PromoteLear
 	return out, nil
 }
 
+func (c *adminServiceClient) RemoveMember(ctx context.Context, in *RemoveMemberRequest, opts ...grpc.CallOption) (*RemoveMemberResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RemoveMemberResponse)
+	err := c.cc.Invoke(ctx, AdminService_RemoveMember_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // AdminServiceServer is the server API for AdminService service.
 // All implementations must embed UnimplementedAdminServiceServer
 // for forward compatibility.
@@ -311,6 +324,8 @@ type AdminServiceServer interface {
 	WaitLearner(context.Context, *WaitLearnerRequest) (*WaitLearnerResponse, error)
 	// Promotes a caught-up learner through joint consensus.
 	PromoteLearner(context.Context, *PromoteLearnerRequest) (*PromoteLearnerResponse, error)
+	// Removes a voter (through joint consensus) or a learner.
+	RemoveMember(context.Context, *RemoveMemberRequest) (*RemoveMemberResponse, error)
 	mustEmbedUnimplementedAdminServiceServer()
 }
 
@@ -332,6 +347,9 @@ func (UnimplementedAdminServiceServer) WaitLearner(context.Context, *WaitLearner
 }
 func (UnimplementedAdminServiceServer) PromoteLearner(context.Context, *PromoteLearnerRequest) (*PromoteLearnerResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method PromoteLearner not implemented")
+}
+func (UnimplementedAdminServiceServer) RemoveMember(context.Context, *RemoveMemberRequest) (*RemoveMemberResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RemoveMember not implemented")
 }
 func (UnimplementedAdminServiceServer) mustEmbedUnimplementedAdminServiceServer() {}
 func (UnimplementedAdminServiceServer) testEmbeddedByValue()                      {}
@@ -426,6 +444,24 @@ func _AdminService_PromoteLearner_Handler(srv interface{}, ctx context.Context, 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AdminService_RemoveMember_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RemoveMemberRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).RemoveMember(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_RemoveMember_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).RemoveMember(ctx, req.(*RemoveMemberRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // AdminService_ServiceDesc is the grpc.ServiceDesc for AdminService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -449,15 +485,20 @@ var AdminService_ServiceDesc = grpc.ServiceDesc{
 			MethodName: "PromoteLearner",
 			Handler:    _AdminService_PromoteLearner_Handler,
 		},
+		{
+			MethodName: "RemoveMember",
+			Handler:    _AdminService_RemoveMember_Handler,
+		},
 	},
 	Streams:  []grpc.StreamDesc{},
 	Metadata: "api/kv.proto",
 }
 
 const (
-	RaftService_RequestVote_FullMethodName     = "/api.RaftService/RequestVote"
-	RaftService_AppendEntries_FullMethodName   = "/api.RaftService/AppendEntries"
-	RaftService_InstallSnapshot_FullMethodName = "/api.RaftService/InstallSnapshot"
+	RaftService_RequestVote_FullMethodName           = "/api.RaftService/RequestVote"
+	RaftService_AppendEntries_FullMethodName         = "/api.RaftService/AppendEntries"
+	RaftService_InstallSnapshot_FullMethodName       = "/api.RaftService/InstallSnapshot"
+	RaftService_InstallSnapshotStream_FullMethodName = "/api.RaftService/InstallSnapshotStream"
 )
 
 // RaftServiceClient is the client API for RaftService service.
@@ -467,6 +508,9 @@ type RaftServiceClient interface {
 	RequestVote(ctx context.Context, in *RequestVoteRequest, opts ...grpc.CallOption) (*RequestVoteResponse, error)
 	AppendEntries(ctx context.Context, in *AppendEntriesRequest, opts ...grpc.CallOption) (*AppendEntriesResponse, error)
 	InstallSnapshot(ctx context.Context, in *InstallSnapshotRequest, opts ...grpc.CallOption) (*InstallSnapshotResponse, error)
+	// Streams a snapshot in chunks, so its size is not bound by the message
+	// limit and the follower verifies it before installing.
+	InstallSnapshotStream(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[InstallSnapshotChunk, InstallSnapshotResponse], error)
 }
 
 type raftServiceClient struct {
@@ -507,6 +551,19 @@ func (c *raftServiceClient) InstallSnapshot(ctx context.Context, in *InstallSnap
 	return out, nil
 }
 
+func (c *raftServiceClient) InstallSnapshotStream(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[InstallSnapshotChunk, InstallSnapshotResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &RaftService_ServiceDesc.Streams[0], RaftService_InstallSnapshotStream_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[InstallSnapshotChunk, InstallSnapshotResponse]{ClientStream: stream}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type RaftService_InstallSnapshotStreamClient = grpc.ClientStreamingClient[InstallSnapshotChunk, InstallSnapshotResponse]
+
 // RaftServiceServer is the server API for RaftService service.
 // All implementations must embed UnimplementedRaftServiceServer
 // for forward compatibility.
@@ -514,6 +571,9 @@ type RaftServiceServer interface {
 	RequestVote(context.Context, *RequestVoteRequest) (*RequestVoteResponse, error)
 	AppendEntries(context.Context, *AppendEntriesRequest) (*AppendEntriesResponse, error)
 	InstallSnapshot(context.Context, *InstallSnapshotRequest) (*InstallSnapshotResponse, error)
+	// Streams a snapshot in chunks, so its size is not bound by the message
+	// limit and the follower verifies it before installing.
+	InstallSnapshotStream(grpc.ClientStreamingServer[InstallSnapshotChunk, InstallSnapshotResponse]) error
 	mustEmbedUnimplementedRaftServiceServer()
 }
 
@@ -532,6 +592,9 @@ func (UnimplementedRaftServiceServer) AppendEntries(context.Context, *AppendEntr
 }
 func (UnimplementedRaftServiceServer) InstallSnapshot(context.Context, *InstallSnapshotRequest) (*InstallSnapshotResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method InstallSnapshot not implemented")
+}
+func (UnimplementedRaftServiceServer) InstallSnapshotStream(grpc.ClientStreamingServer[InstallSnapshotChunk, InstallSnapshotResponse]) error {
+	return status.Error(codes.Unimplemented, "method InstallSnapshotStream not implemented")
 }
 func (UnimplementedRaftServiceServer) mustEmbedUnimplementedRaftServiceServer() {}
 func (UnimplementedRaftServiceServer) testEmbeddedByValue()                     {}
@@ -608,6 +671,13 @@ func _RaftService_InstallSnapshot_Handler(srv interface{}, ctx context.Context, 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _RaftService_InstallSnapshotStream_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(RaftServiceServer).InstallSnapshotStream(&grpc.GenericServerStream[InstallSnapshotChunk, InstallSnapshotResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type RaftService_InstallSnapshotStreamServer = grpc.ClientStreamingServer[InstallSnapshotChunk, InstallSnapshotResponse]
+
 // RaftService_ServiceDesc is the grpc.ServiceDesc for RaftService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -628,6 +698,12 @@ var RaftService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _RaftService_InstallSnapshot_Handler,
 		},
 	},
-	Streams:  []grpc.StreamDesc{},
+	Streams: []grpc.StreamDesc{
+		{
+			StreamName:    "InstallSnapshotStream",
+			Handler:       _RaftService_InstallSnapshotStream_Handler,
+			ClientStreams: true,
+		},
+	},
 	Metadata: "api/kv.proto",
 }

@@ -88,6 +88,9 @@ func (n *Node) becomeLeaderLocked() error {
 	n.matchIndex = make(map[string]uint64, len(n.peers))
 	n.replicationAckTerm = make(map[string]uint64, len(n.peers))
 	n.replicationLocks = make(map[string]*peerReplicator, len(n.peers))
+	n.leaderSince = n.now()
+	n.peerContact = make(map[string]time.Time, len(n.peers))
+	n.readAck = make(map[string]uint64, len(n.peers))
 
 	for _, peer := range n.peers {
 		n.nextIndex[peer] = lastLogIndex + 1
@@ -98,14 +101,11 @@ func (n *Node) becomeLeaderLocked() error {
 	return nil
 }
 
-// becomeLeaderForTermLocked appends a current-term no-op when this leader has
-// an inherited uncommitted suffix. Committing it makes that suffix commit-able.
+// becomeLeaderForTermLocked appends a current-term no-op. Committing it makes
+// any inherited suffix commit-able, and lets ReadIndex trust the commit index.
 func (n *Node) becomeLeaderForTermLocked() error {
 	if err := n.becomeLeaderLocked(); err != nil {
 		return err
-	}
-	if n.lastLogIndexLocked() <= n.commitIndex {
-		return nil
 	}
 	entry, err := n.appendEntryLocked(Command{Type: CommandNoop})
 	if err != nil {
@@ -166,7 +166,16 @@ func (n *Node) becomeFollowerLocked(term uint64) error {
 }
 
 func (n *Node) runElection(ctx context.Context) {
+	checkedTerm, campaign := n.preVote(ctx)
+	if !campaign {
+		return
+	}
 	n.mu.Lock()
+	// A leader may have reached us, or the term moved, while pre-voting.
+	if n.currentTerm != checkedTerm || n.state == StateLeader {
+		n.mu.Unlock()
+		return
+	}
 
 	term, err := n.startElectionLocked()
 	if err != nil {
@@ -181,10 +190,9 @@ func (n *Node) runElection(ctx context.Context) {
 		LastLogTerm:  n.lastLogTermLocked(),
 	}
 
-	peers := n.voterPeerIDsLocked()
 	configuration := n.voterConfiguration.Clone()
-	peerAddresses := make(map[string]string, len(peers))
-	for _, peerID := range peers {
+	peerAddresses := make(map[string]string)
+	for _, peerID := range n.voterPeerIDsLocked() {
 		peerAddresses[peerID] = n.peerAddressLocked(peerID)
 	}
 	transport := n.voteTransport
@@ -213,21 +221,10 @@ func (n *Node) runElection(ctx context.Context) {
 	electionCtx, cancel := context.WithTimeout(ctx, voteRequestTimeout)
 	defer cancel()
 
-	results := make(chan voteResult, len(peers))
-
-	for _, peer := range peers {
-		go func(peerID string) {
-			voteResp, err := transport.RequestVote(electionCtx, peerAddresses[peerID], request)
-			select {
-			case results <- voteResult{peerID: peerID, response: voteResp, err: err}:
-			case <-electionCtx.Done():
-				return
-			}
-		}(peer)
-	}
+	results := requestVotes(electionCtx, transport, peerAddresses, request)
 
 	wonElection := false
-	remaining := len(peers)
+	remaining := len(peerAddresses)
 
 	for remaining > 0 {
 		select {

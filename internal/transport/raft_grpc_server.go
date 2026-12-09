@@ -36,6 +36,7 @@ func (s *RaftGRPCServer) RequestVote(ctx context.Context, req *api.RequestVoteRe
 			CandidateID:  req.GetCandidateId(),
 			LastLogIndex: req.GetLastLogIndex(),
 			LastLogTerm:  req.GetLastLogTerm(),
+			PreVote:      req.GetPreVote(),
 		},
 	)
 
@@ -61,6 +62,7 @@ func (s *RaftGRPCServer) InstallSnapshot(ctx context.Context, req *api.InstallSn
 		Data:               append([]byte(nil), req.GetData()...),
 		LearnerRecords:     append([]byte(nil), req.GetLearnerRecords()...),
 		VoterConfiguration: append([]byte(nil), req.GetVoterConfiguration()...),
+		Peers:              append([]byte(nil), req.GetPeers()...),
 	})
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "handle InstallSnapshot: %v", err)
