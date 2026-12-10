@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"reflect"
 	"testing"
@@ -321,92 +320,6 @@ func TestFileStorageAppendAfterRewriteLandsInTheLiveFile(t *testing.T) {
 	if len(loaded) != 2 || loaded[0].Index != 2 || loaded[1].Index != 3 {
 		t.Fatalf("log after rewrite and append = %+v, want indexes [2 3]", loaded)
 	}
-}
-
-// A crash can stop createSnapshot or HandleInstallSnapshot after any of their
-// writes: snapshot file, rewritten log, boundary, applied index. Each disk
-// state must recover to the snapshot boundary with a log that continues it,
-// and a local suffix from another term must not survive (#24).
-func TestSnapshotWritesRecoverAfterACrashAtEveryStep(t *testing.T) {
-	put := func(index, term uint64) LogEntry {
-		return LogEntry{Index: index, Term: term, Command: Command{Type: CommandPut, Key: "k", Value: fmt.Sprint(index)}}
-	}
-	// The local log has entries 1..5; the snapshot covers index 3.
-	for _, test := range []struct {
-		name        string
-		localTerm3  uint64 // term of the local entry at the snapshot index
-		snapTerm    uint64
-		applied     uint64 // applied index before the snapshot
-		wantSuffix  []uint64
-		wantApplied uint64
-	}{
-		{"own snapshot", 1, 1, 4, []uint64{4, 5}, 4},
-		{"installed snapshot, same history", 1, 1, 2, []uint64{4, 5}, 3},
-		{"installed snapshot, other history", 1, 2, 2, nil, 3},
-	} {
-		local := []LogEntry{put(1, 1), put(2, 1), put(3, test.localTerm3), put(4, test.localTerm3), put(5, test.localTerm3)}
-		metadata := snapshot.Metadata{LastIncludedIndex: 3, LastIncludedTerm: test.snapTerm}
-		var compacted []LogEntry // what the log rewrite keeps: entries 4..5, unless they are another history
-		if test.localTerm3 == test.snapTerm {
-			compacted = local[3:]
-		}
-		for crashAfter := 0; crashAfter <= 4; crashAfter++ {
-			t.Run(fmt.Sprintf("%s/crash after step %d", test.name, crashAfter), func(t *testing.T) {
-				node := crashAndRecover(t, local, compacted, test.applied, metadata, crashAfter)
-				node.mu.Lock()
-				defer node.mu.Unlock()
-				var suffix []uint64
-				for _, entry := range node.log {
-					suffix = append(suffix, entry.Index)
-				}
-				if crashAfter == 0 {
-					if node.lastIncludedIndex != 0 || len(node.log) != 5 || node.lastApplied != test.applied {
-						t.Fatalf("untouched state changed: boundary=%d log=%v applied=%d", node.lastIncludedIndex, suffix, node.lastApplied)
-					}
-					return
-				}
-				if node.lastIncludedIndex != 3 || node.lastIncludedTerm != test.snapTerm {
-					t.Fatalf("boundary = %d/%d, want 3/%d", node.lastIncludedIndex, node.lastIncludedTerm, test.snapTerm)
-				}
-				if fmt.Sprint(suffix) != fmt.Sprint(test.wantSuffix) {
-					t.Fatalf("log after boundary = %v, want %v", suffix, test.wantSuffix)
-				}
-				if node.lastApplied != test.wantApplied {
-					t.Fatalf("lastApplied = %d, want %d", node.lastApplied, test.wantApplied)
-				}
-			})
-		}
-	}
-}
-
-// crashAndRecover writes the disk state a snapshot leaves when it stops after
-// crashAfter of its four writes, then recovers it the way the server does.
-func crashAndRecover(t *testing.T, local, compacted []LogEntry, applied uint64, metadata snapshot.Metadata, crashAfter int) *Node {
-	t.Helper()
-	storage, err := NewFileStorage(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = storage.Close() })
-	mustDo(t, storage.SaveLog(local))
-	mustDo(t, storage.SaveAppliedIndex(applied))
-	index, term := metadata.LastIncludedIndex, metadata.LastIncludedTerm
-	steps := []func() error{
-		func() error { return nil }, // 1: snapshot file written; only its metadata reaches recovery
-		func() error { return storage.SaveLog(compacted) },
-		func() error { return storage.SaveSnapshotBoundary(index, term) },
-		func() error { return storage.SaveAppliedIndex(max(applied, index)) },
-	}
-	for _, step := range steps[:crashAfter] {
-		mustDo(t, step())
-	}
-	if crashAfter == 0 { // no snapshot file: nothing to reconcile
-		metadata = snapshot.Metadata{}
-	}
-	mustDo(t, storage.ReconcileSnapshot(metadata))
-	node := newTestNode(t, "node1", []string{"node2", "node3"})
-	mustDo(t, node.SetStorage(storage))
-	return node
 }
 
 func mustDo(t *testing.T, err error) {

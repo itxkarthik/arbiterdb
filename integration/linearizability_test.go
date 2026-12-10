@@ -230,12 +230,18 @@ func doOperation(client *transport.ClusterClient, in kvInput) (kvOutput, error) 
 	return out, err
 }
 
-// runNemesis kills, pauses or partitions the current leader every few seconds.
+// runNemesis kills, pauses or partitions the current leader every few
+// seconds. It goes through all three faults in a fresh random order each
+// round, so every run has each fault at least once.
 func runNemesis(cluster *processCluster, links *raftLinks, duration time.Duration) {
-	for deadline := time.Now().Add(duration); time.Now().Before(deadline); {
+	faults := []int{0, 1, 2}
+	for i, deadline := 0, time.Now().Add(duration); time.Now().Before(deadline); i++ {
+		if i%len(faults) == 0 {
+			rand.Shuffle(len(faults), func(a, b int) { faults[a], faults[b] = faults[b], faults[a] })
+		}
 		time.Sleep(2 * time.Second)
 		leader := cluster.waitForLeader("")
-		switch rand.IntN(3) {
+		switch faults[i%len(faults)] {
 		case 0:
 			cluster.kill(leader)
 			time.Sleep(time.Second)
