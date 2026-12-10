@@ -4,7 +4,7 @@ STATICCHECK = $(GO) run honnef.co/go/tools/cmd/staticcheck@$(STATICCHECK_VERSION
 
 .DEFAULT_GOAL := help
 
-.PHONY: help build test race vet fmt fmt-check lint tidy check benchmark cluster stop-cluster reset-cluster clean
+.PHONY: help build test race vet fmt fmt-check lint tidy check linearizability benchmark cluster stop-cluster reset-cluster clean
 
 help: ## Show available targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  %-14s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -41,6 +41,9 @@ tidy: ## Tidy go.mod and go.sum
 	$(GO) mod tidy
 
 check: fmt-check vet lint race ## Run every pre-commit gate: format, vet, lint, race tests
+
+linearizability: ## Check a real cluster's history with Porcupine under leader kills and pauses (~30s)
+	$(GO) test -tags linearizability -run Linearizable -count=1 -v ./integration
 
 benchmark: ## Run reproducible benchmarks
 	./scripts/run_benchmarks.sh

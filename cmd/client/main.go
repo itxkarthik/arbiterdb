@@ -7,27 +7,30 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"strings"
 	"time"
 
+	"github.com/itxkarthik/arbiterdb/api"
 	"github.com/itxkarthik/arbiterdb/internal/transport"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
 
 func main() {
-	if err := run(); err != nil {
+	if err := run(os.Args[1:], os.Stdout); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func run() error {
+// run executes one CLI command; args excludes the program name.
+func run(cliArgs []string, stdout io.Writer) error {
 	flags := flag.NewFlagSet("client", flag.ContinueOnError)
 	nodesFlag := flags.String("nodes", "localhost:8080", "comma-separated node addresses (admin addresses for admin commands)")
 	tokenFlag := flags.String("token", os.Getenv("ARBITERDB_ADMIN_TOKEN"), "admin bearer token (default $ARBITERDB_ADMIN_TOKEN)")
-	if err := flags.Parse(os.Args[1:]); err != nil {
+	if err := flags.Parse(cliArgs); err != nil {
 		return err
 	}
 
@@ -55,121 +58,82 @@ func run() error {
 		ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+*tokenFlag)
 	}
 
-	switch strings.ToUpper(args[0]) {
-	case "PUT":
-		client, err := transport.NewClusterClient(nodes)
-		if err != nil {
-			return err
-		}
-		defer client.Close()
+	if strings.EqualFold(args[0], "STATUS") {
+		return printStatus(ctx, stdout, nodes)
+	}
+	client, err := transport.NewClusterClient(nodes)
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	if err := execute(ctx, stdout, client, args, learnerID); err != nil {
+		return formatRPCError(err)
+	}
+	return nil
+}
 
-		success, err := client.Put(ctx, args[1], args[2])
-		if err != nil {
-			return formatRPCError(err)
-		}
-		if !success {
-			return fmt.Errorf("PUT operation failed")
-		}
-		fmt.Println("PUT operation succeeded")
+// execute runs one validated command other than STATUS and prints its result.
+func execute(ctx context.Context, stdout io.Writer, client *transport.ClusterClient, args []string, learnerID string) error {
+	command, success, err := strings.ToUpper(args[0]), true, error(nil)
+	switch command {
 	case "GET":
-		client, err := transport.NewClusterClient(nodes)
-		if err != nil {
-			return err
-		}
-		defer client.Close()
-
 		value, exists, err := client.Get(ctx, args[1])
 		if err != nil {
-			return formatRPCError(err)
+			return err
 		}
 		if !exists {
-			fmt.Println("NOT_FOUND")
-			return nil
+			fmt.Fprintln(stdout, "NOT_FOUND")
+		} else {
+			fmt.Fprintln(stdout, "value:", value)
 		}
-		fmt.Println("value:", value)
-	case "DELETE":
-		client, err := transport.NewClusterClient(nodes)
-		if err != nil {
-			return err
-		}
-		defer client.Close()
-
-		success, err := client.Delete(ctx, args[1])
-		if err != nil {
-			return formatRPCError(err)
-		}
-		if !success {
-			return fmt.Errorf("DELETE operation failed")
-		}
-		fmt.Println("DELETE operation succeeded")
-	case "STATUS":
-		return printStatus(ctx, nodes)
+		return nil
 	case "MEMBERS":
-		client, err := transport.NewClusterClient(nodes)
-		if err != nil {
-			return err
-		}
-		defer client.Close()
-
 		response, err := client.ListMembers(ctx)
 		if err != nil {
-			return formatRPCError(err)
-		}
-		fmt.Printf("self_id=%s self_role=%s is_leader=%t term=%d commit_index=%d progress_scope=leader-local-only\n", response.GetSelfId(), response.GetSelfRole(), response.GetIsLeader(), response.GetTerm(), response.GetCommitIndex())
-		for _, member := range response.GetMembers() {
-			fmt.Printf("id=%s address=%s role=%s", member.GetId(), member.GetAddress(), member.GetRole())
-			if !member.GetProgressKnown() {
-				fmt.Println(" progress=unknown match_index=unknown replication_lag=unknown ready=unknown")
-				continue
-			}
-			fmt.Printf(" progress=known match_index=%d replication_lag=%d ready=%t\n", member.GetMatchIndex(), member.GetReplicationLag(), member.GetReady())
-		}
-	case "WAIT-LEARNER":
-		client, err := transport.NewClusterClient(nodes)
-		if err != nil {
 			return err
 		}
-		defer client.Close()
+		printMembers(stdout, response)
+		return nil
+	case "WAIT-LEARNER":
 		response, err := client.WaitLearner(ctx, learnerID)
 		if err != nil {
-			return formatRPCError(err)
-		}
-		fmt.Printf("id=%s term=%d target_index=%d match_index=%d\n", response.GetId(), response.GetTerm(), response.GetTargetIndex(), response.GetMatchIndex())
-	case "PROMOTE-LEARNER":
-		client, err := transport.NewClusterClient(nodes)
-		if err != nil {
 			return err
 		}
-		defer client.Close()
-		if err := client.PromoteLearner(ctx, learnerID); err != nil {
-			return formatRPCError(err)
-		}
-		fmt.Println("PROMOTE-LEARNER operation succeeded")
-	case "REMOVE-MEMBER":
-		client, err := transport.NewClusterClient(nodes)
-		if err != nil {
-			return err
-		}
-		defer client.Close()
-		if err := client.RemoveMember(ctx, learnerID); err != nil {
-			return formatRPCError(err)
-		}
-		fmt.Println("REMOVE-MEMBER operation succeeded")
+		fmt.Fprintf(stdout, "id=%s term=%d target_index=%d match_index=%d\n", response.GetId(), response.GetTerm(), response.GetTargetIndex(), response.GetMatchIndex())
+		return nil
+	case "PUT":
+		success, err = client.Put(ctx, args[1], args[2])
+	case "DELETE":
+		success, err = client.Delete(ctx, args[1])
 	case "ADD-LEARNER":
-		client, err := transport.NewClusterClient(nodes)
-		if err != nil {
-			return err
-		}
-		defer client.Close()
-
-		if err := client.AddLearner(ctx, args[1], args[2]); err != nil {
-			return formatRPCError(err)
-		}
-		fmt.Println("ADD-LEARNER operation succeeded")
+		err = client.AddLearner(ctx, args[1], args[2])
+	case "PROMOTE-LEARNER":
+		err = client.PromoteLearner(ctx, learnerID)
+	case "REMOVE-MEMBER":
+		err = client.RemoveMember(ctx, learnerID)
 	default:
 		return fmt.Errorf("unknown command: %s", args[0])
 	}
+	if err != nil {
+		return err
+	}
+	if !success {
+		return fmt.Errorf("%s operation failed", command)
+	}
+	fmt.Fprintf(stdout, "%s operation succeeded\n", command)
 	return nil
+}
+
+func printMembers(stdout io.Writer, response *api.ListMembersResponse) {
+	fmt.Fprintf(stdout, "self_id=%s self_role=%s is_leader=%t term=%d commit_index=%d progress_scope=leader-local-only\n", response.GetSelfId(), response.GetSelfRole(), response.GetIsLeader(), response.GetTerm(), response.GetCommitIndex())
+	for _, member := range response.GetMembers() {
+		fmt.Fprintf(stdout, "id=%s address=%s role=%s", member.GetId(), member.GetAddress(), member.GetRole())
+		if !member.GetProgressKnown() {
+			fmt.Fprintln(stdout, " progress=unknown match_index=unknown replication_lag=unknown ready=unknown")
+			continue
+		}
+		fmt.Fprintf(stdout, " progress=known match_index=%d replication_lag=%d ready=%t\n", member.GetMatchIndex(), member.GetReplicationLag(), member.GetReady())
+	}
 }
 
 func parseNodes(value string) ([]string, error) {
@@ -185,19 +149,19 @@ func parseNodes(value string) ([]string, error) {
 	return nodes, nil
 }
 
-func printStatus(ctx context.Context, nodes []string) error {
+func printStatus(ctx context.Context, stdout io.Writer, nodes []string) error {
 	available := false
 	for _, node := range nodes {
 		client, err := transport.NewGRPCClient(node)
 		if err != nil {
-			fmt.Printf("node=%s unavailable: %v\n", node, err)
+			fmt.Fprintf(stdout, "node=%s unavailable: %v\n", node, err)
 			continue
 		}
 
 		response, err := client.Status(ctx)
 		closeErr := client.Close()
 		if err != nil {
-			fmt.Printf("node=%s unavailable: %v\n", node, formatRPCError(err))
+			fmt.Fprintf(stdout, "node=%s unavailable: %v\n", node, formatRPCError(err))
 			continue
 		}
 		if closeErr != nil {
@@ -205,7 +169,7 @@ func printStatus(ctx context.Context, nodes []string) error {
 		}
 
 		available = true
-		fmt.Printf(
+		fmt.Fprintf(stdout,
 			"node=%s id=%s state=%s term=%d leader=%s commit=%d applied=%d\n",
 			node,
 			response.GetId(),

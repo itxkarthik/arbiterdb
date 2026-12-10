@@ -220,7 +220,32 @@ Important cluster scenarios covered by the test suite include:
 - snapshot installation followed by tail-log replication;
 - persistent-state recovery;
 - duplicate request suppression;
-- stale Raft and snapshot RPC handling.
+- stale Raft and snapshot RPC handling;
+- a crash after every write step of snapshot creation and installation;
+- acknowledged writes surviving repeated SIGKILLs of random nodes.
+
+Fuzz targets check that damaged files either fail to load or load to something
+usable: `FuzzLoadLog` and `FuzzLoadMembership` (`internal/raft`),
+`FuzzWALReplay` (`internal/wal`) and `FuzzDecodeWALRecord`
+(`internal/statemachine`). Their seed inputs, including the ones that found
+bugs, live in each package's `testdata/fuzz`. To fuzz one for a few minutes:
+
+```bash
+go test ./internal/raft -run '^$' -fuzz '^FuzzLoadLog$' -fuzztime 3m
+```
+
+### Linearizability check
+
+`make linearizability` (about 30 s) runs a real three-node cluster with four
+clients doing random gets, puts and deletes on three keys. Meanwhile a nemesis
+kills, pauses (SIGSTOP) or partitions the leader every few seconds. A
+partition cuts only Raft traffic, through proxies in the test, so the cut-off
+leader still answers clients. [Porcupine](https://github.com/anishathalye/porcupine)
+then checks that the recorded history is linearizable. On failure it saves an
+HTML view of the history and prints its path. The test is behind the
+`linearizability` build tag, so `make test` does not run it.
+
+With both ReadIndex and CheckQuorum switched off, the check reports stale reads.
 
 ## Metrics and operational logs
 
@@ -295,6 +320,7 @@ make fmt-check      # fail if any file is not gofmt-formatted
 make lint           # run staticcheck (pinned version)
 make tidy           # tidy go.mod and go.sum
 make check          # fmt-check, vet, lint, and race tests
+make linearizability # Porcupine check under leader kills, pauses and partitions
 make benchmark      # run reproducible benchmarks
 make cluster        # build and start three local nodes
 make stop-cluster   # stop local nodes and retain data
@@ -384,7 +410,6 @@ Dynamic membership is represented by committed Raft configuration log entries. D
 
 ## Roadmap
 
-- Fault-injection and multi-process integration testing
 - General joint-consensus configuration replacement
 - TLS for client and admin ports
 - CI workflows and release automation

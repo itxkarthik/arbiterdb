@@ -1,8 +1,17 @@
 package main
 
 import (
+	"bytes"
+	"context"
+	"net"
+	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/itxkarthik/arbiterdb/api"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/metadata"
 )
 
 func TestParseLearnerCommands(t *testing.T) {
@@ -60,6 +69,142 @@ func TestOnlyAdminCommandsCarryTheToken(t *testing.T) {
 	} {
 		if got := isAdminCommand(command); got != admin {
 			t.Errorf("isAdminCommand(%q) = %t, want %t", command, got, admin)
+		}
+	}
+}
+
+// fakeNode serves the KV and admin APIs from a map and records which calls
+// carried an authorization header.
+type fakeNode struct {
+	api.UnimplementedKVServiceServer
+	api.UnimplementedAdminServiceServer
+	mu     sync.Mutex
+	data   map[string]string
+	tokens map[string]string
+}
+
+// startFakeNode serves a fakeNode on a local port and returns its address.
+func startFakeNode(t *testing.T) (*fakeNode, string) {
+	node := &fakeNode{data: map[string]string{}, tokens: map[string]string{}}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := grpc.NewServer()
+	api.RegisterKVServiceServer(server, node)
+	api.RegisterAdminServiceServer(server, node)
+	go func() { _ = server.Serve(listener) }()
+	t.Cleanup(server.Stop)
+	return node, listener.Addr().String()
+}
+
+func (f *fakeNode) seen(ctx context.Context, method string) {
+	md, _ := metadata.FromIncomingContext(ctx)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.tokens[method] = strings.Join(md.Get("authorization"), ",")
+}
+
+func (f *fakeNode) Put(ctx context.Context, req *api.PutRequest) (*api.PutResponse, error) {
+	f.seen(ctx, "Put")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.data[req.GetKey()] = req.GetValue()
+	return &api.PutResponse{Success: true}, nil
+}
+
+func (f *fakeNode) Get(ctx context.Context, req *api.GetRequest) (*api.GetResponse, error) {
+	f.seen(ctx, "Get")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	value, ok := f.data[req.GetKey()]
+	return &api.GetResponse{Value: value, Exists: ok}, nil
+}
+
+func (f *fakeNode) Delete(ctx context.Context, req *api.DeleteRequest) (*api.DeleteResponse, error) {
+	f.seen(ctx, "Delete")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.data, req.GetKey())
+	return &api.DeleteResponse{Success: true}, nil
+}
+
+func (f *fakeNode) Status(context.Context, *api.StatusRequest) (*api.StatusResponse, error) {
+	return &api.StatusResponse{Id: "node1", State: "Leader", Term: 3, LeaderId: "node1", CommitIndex: 9, LastApplied: 9}, nil
+}
+
+func (f *fakeNode) ListMembers(ctx context.Context, _ *api.ListMembersRequest) (*api.ListMembersResponse, error) {
+	f.seen(ctx, "ListMembers")
+	return &api.ListMembersResponse{SelfId: "node1", SelfRole: "voter", IsLeader: true, Term: 3, CommitIndex: 9, Members: []*api.Member{
+		{Id: "node2", Address: "h2:1", Role: "voter", ProgressKnown: true, MatchIndex: 9, Ready: true},
+		{Id: "node3", Address: "h3:1", Role: "learner"},
+	}}, nil
+}
+
+func (f *fakeNode) AddLearner(ctx context.Context, _ *api.AddLearnerRequest) (*api.AddLearnerResponse, error) {
+	f.seen(ctx, "AddLearner")
+	return &api.AddLearnerResponse{Success: true}, nil
+}
+
+func (f *fakeNode) WaitLearner(ctx context.Context, req *api.WaitLearnerRequest) (*api.WaitLearnerResponse, error) {
+	f.seen(ctx, "WaitLearner")
+	return &api.WaitLearnerResponse{Id: req.GetId(), Term: 3, TargetIndex: 9, MatchIndex: 9}, nil
+}
+
+func (f *fakeNode) PromoteLearner(ctx context.Context, _ *api.PromoteLearnerRequest) (*api.PromoteLearnerResponse, error) {
+	f.seen(ctx, "PromoteLearner")
+	return &api.PromoteLearnerResponse{Success: true}, nil
+}
+
+func (f *fakeNode) RemoveMember(ctx context.Context, _ *api.RemoveMemberRequest) (*api.RemoveMemberResponse, error) {
+	f.seen(ctx, "RemoveMember")
+	return &api.RemoveMemberResponse{Success: false}, nil // exercises the failure message
+}
+
+// Each command prints what it did, and only admin commands send the token (#26).
+func TestRunCommandsAgainstANode(t *testing.T) {
+	node, address := startFakeNode(t)
+
+	for _, step := range []struct {
+		args []string
+		want string // stdout, or the error text when err
+		err  bool
+	}{
+		{[]string{"PUT", "a", "1"}, "PUT operation succeeded\n", false},
+		{[]string{"get", "a"}, "value: 1\n", false},
+		{[]string{"DELETE", "a"}, "DELETE operation succeeded\n", false},
+		{[]string{"GET", "a"}, "NOT_FOUND\n", false},
+		{[]string{"STATUS"}, "node=" + address + " id=node1 state=Leader term=3 leader=node1 commit=9 applied=9\n", false},
+		{[]string{"MEMBERS"}, "self_id=node1 self_role=voter is_leader=true term=3 commit_index=9 progress_scope=leader-local-only\n" +
+			"id=node2 address=h2:1 role=voter progress=known match_index=9 replication_lag=0 ready=true\n" +
+			"id=node3 address=h3:1 role=learner progress=unknown match_index=unknown replication_lag=unknown ready=unknown\n", false},
+		{[]string{"ADD-LEARNER", "node4", "h4:1"}, "ADD-LEARNER operation succeeded\n", false},
+		{[]string{"wait-learner", "node4"}, "id=node4 term=3 target_index=9 match_index=9\n", false},
+		{[]string{"PROMOTE-LEARNER", "node4"}, "PROMOTE-LEARNER operation succeeded\n", false},
+		{[]string{"REMOVE-MEMBER", "node4", "--timeout", "1s"}, "RPC failed: Internal: REMOVE-MEMBER operation failed", true},
+		{[]string{"PUT", "a"}, "usage: client PUT key value", true},
+		{[]string{"FLY"}, "unknown command: FLY", true},
+		{nil, "usage: client", true},
+	} {
+		var out bytes.Buffer
+		err := run(append([]string{"--nodes", address, "--token", "secret"}, step.args...), &out)
+		if step.err {
+			if err == nil || !strings.Contains(err.Error(), step.want) {
+				t.Fatalf("%v: error = %v, want %q", step.args, err, step.want)
+			}
+			continue
+		}
+		if err != nil || out.String() != step.want {
+			t.Fatalf("%v: got (%q, %v), want %q", step.args, out.String(), err, step.want)
+		}
+	}
+	for method, want := range map[string]string{
+		"Put": "", "Get": "", "Delete": "",
+		"ListMembers": "Bearer secret", "AddLearner": "Bearer secret", "WaitLearner": "Bearer secret",
+		"PromoteLearner": "Bearer secret", "RemoveMember": "Bearer secret",
+	} {
+		if node.tokens[method] != want {
+			t.Errorf("%s carried authorization %q, want %q", method, node.tokens[method], want)
 		}
 	}
 }

@@ -4,6 +4,7 @@ package config
 import (
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"strings"
 )
@@ -76,16 +77,34 @@ func (c NodeConfig) Validate() error {
 	if strings.TrimSpace(c.DataDir) == "" {
 		return fmt.Errorf("data_dir is required")
 	}
+	if err := c.validateListeners(); err != nil {
+		return err
+	}
+	if err := c.validateTLS(); err != nil {
+		return err
+	}
+	return c.validatePeers()
+}
+
+// validateListeners checks that each listener is host:port and unique.
+func (c NodeConfig) validateListeners() error {
 	listeners := map[string]string{}
 	for _, listener := range [][2]string{{"address", c.Address}, {"raft_address", c.RaftAddress}, {"admin_address", c.AdminAddress}, {"metrics_address", c.MetricsAddress}} {
 		if listener[1] == "" {
 			continue
+		}
+		if err := checkHostPort(listener[0], listener[1]); err != nil {
+			return err
 		}
 		if other, taken := listeners[listener[1]]; taken {
 			return fmt.Errorf("%s must differ from %s", listener[0], other)
 		}
 		listeners[listener[1]] = listener[0]
 	}
+	return nil
+}
+
+func (c NodeConfig) validateTLS() error {
 	if c.TLS != nil {
 		if c.TLS.CertFile == "" || c.TLS.KeyFile == "" || c.TLS.CAFile == "" {
 			return fmt.Errorf("tls needs cert_file, key_file and ca_file")
@@ -100,8 +119,13 @@ func (c NodeConfig) Validate() error {
 			}
 		}
 	}
+	return nil
+}
 
+// validatePeers checks each peer and that no two members share an address.
+func (c NodeConfig) validatePeers() error {
 	peerIDs := make(map[string]struct{}, len(c.Peers))
+	peerAddresses := map[string]string{c.Address: c.NodeID}
 	for _, peer := range c.Peers {
 		if strings.TrimSpace(peer.ID) == "" {
 			return fmt.Errorf("peer id is required")
@@ -109,6 +133,18 @@ func (c NodeConfig) Validate() error {
 		if strings.TrimSpace(peer.Address) == "" {
 			return fmt.Errorf("peer %q address is required", peer.ID)
 		}
+		for _, address := range [][2]string{{"address", peer.Address}, {"raft_address", peer.RaftAddress}, {"admin_address", peer.AdminAddress}} {
+			if address[1] == "" {
+				continue
+			}
+			if err := checkHostPort(fmt.Sprintf("peer %q %s", peer.ID, address[0]), address[1]); err != nil {
+				return err
+			}
+		}
+		if owner, taken := peerAddresses[peer.Address]; taken {
+			return fmt.Errorf("peer %q address %s is already used by %q", peer.ID, peer.Address, owner)
+		}
+		peerAddresses[peer.Address] = peer.ID
 		if peer.Role != "" && peer.Role != "voter" && peer.Role != "learner" {
 			return fmt.Errorf("peer %q role must be voter or learner", peer.ID)
 		}
@@ -121,5 +157,13 @@ func (c NodeConfig) Validate() error {
 		peerIDs[peer.ID] = struct{}{}
 	}
 
+	return nil
+}
+
+// checkHostPort rejects an address that net.Listen or grpc.Dial cannot use.
+func checkHostPort(field, address string) error {
+	if _, port, err := net.SplitHostPort(address); err != nil || port == "" {
+		return fmt.Errorf("%s %q must be host:port", field, address)
+	}
 	return nil
 }
