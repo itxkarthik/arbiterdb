@@ -159,7 +159,19 @@ func (n *Node) validateConfigurationTransitionLocked(command Command, current Vo
 	}
 }
 
+// recomputeVoterConfigurationLocked rebuilds the active configuration from
+// the committed one plus the log. A Finalize counts as done once committed,
+// and also when a Begin follows it in the log: a leader appends that Begin
+// only after the Finalize commits (appendEntryLocked rejects it while the
+// active set is joint), yet a follower can receive both, or restart, before
+// its own commit index reaches the Finalize (#36).
 func (n *Node) recomputeVoterConfigurationLocked() error {
+	committedThrough := n.commitIndex
+	for _, entry := range n.log {
+		if entry.Command.Type == CommandBeginJointConfiguration {
+			committedThrough = max(committedThrough, entry.Index)
+		}
+	}
 	active := n.committedVoterConfiguration.Clone()
 	finalSeen := false
 	for _, entry := range n.log {
@@ -181,8 +193,14 @@ func (n *Node) recomputeVoterConfigurationLocked() error {
 			if finalSeen {
 				return fmt.Errorf("%w: multiple uncommitted final configurations", ErrInvalidConfiguration)
 			}
-			if _, err := n.validateConfigurationTransitionLocked(entry.Command, active, entry.Index); err != nil {
+			configuration, err := n.validateConfigurationTransitionLocked(entry.Command, active, entry.Index)
+			if err != nil {
 				return fmt.Errorf("configuration at log index %d: %w", entry.Index, err)
+			}
+			if entry.Index <= committedThrough {
+				configuration.Index = entry.Index
+				active = configuration
+				continue
 			}
 			finalSeen = true
 		}

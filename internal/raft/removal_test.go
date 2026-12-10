@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 
 	"github.com/itxkarthik/arbiterdb/internal/snapshot"
 	"slices"
@@ -300,6 +301,12 @@ func TestRestartKeepsMembershipChangesNewerThanSnapshot(t *testing.T) {
 // removal by the not-yet-applied promotion used to skip it and halt the
 // follower on the conflicting re-add (#21).
 func TestFollowerAppliesRemovalBeforeLaterReaddAndPromotion(t *testing.T) {
+	for _, split := range []int{3, 0} {
+		t.Run(fmt.Sprintf("first batch %d", split), func(t *testing.T) { followerAppliesRemovalThenReadd(t, split) })
+	}
+}
+
+func followerAppliesRemovalThenReadd(t *testing.T, split int) {
 	cluster := newTestCluster(t, "node1", "node2", "node3")
 	follower := cluster.Node("node2")
 	configuration := func(kind CommandType, c VoterConfiguration) Command {
@@ -323,13 +330,17 @@ func TestFollowerAppliesRemovalBeforeLaterReaddAndPromotion(t *testing.T) {
 	for i, command := range commands {
 		entries[i] = LogEntry{Index: uint64(i + 1), Term: 1, Command: command}
 	}
-	// The first removal step is applied; the rest arrives in one batch, so the
-	// promotion's Begin is in the log before the removal is applied.
-	if resp := follower.HandleAppendEntries(AppendEntriesRequest{Term: 1, LeaderID: "node1", LeaderCommit: 3, Entries: entries[:3]}); !resp.Success {
-		t.Fatal("follower rejected the removal's configuration entries")
+	// With split 3 the removal's configuration is applied first and the rest
+	// arrives in one batch, so the promotion's Begin is in the log before the
+	// removal is applied. With split 0 a lagging follower gets everything at
+	// once, the Begin right after an unapplied Finalize (#36).
+	if split > 0 {
+		if resp := follower.HandleAppendEntries(AppendEntriesRequest{Term: 1, LeaderID: "node1", LeaderCommit: uint64(split), Entries: entries[:split]}); !resp.Success {
+			t.Fatal("follower rejected the removal's configuration entries")
+		}
+		waitForApplied(t, follower, uint64(split))
 	}
-	waitForApplied(t, follower, 3)
-	if resp := follower.HandleAppendEntries(AppendEntriesRequest{Term: 1, LeaderID: "node1", PrevLogIndex: 3, PrevLogTerm: 1, LeaderCommit: uint64(len(entries)), Entries: entries[3:]}); !resp.Success {
+	if resp := follower.HandleAppendEntries(AppendEntriesRequest{Term: 1, LeaderID: "node1", PrevLogIndex: uint64(split), PrevLogTerm: uint64(min(split, 1)), LeaderCommit: uint64(len(entries)), Entries: entries[split:]}); !resp.Success {
 		t.Fatal("follower rejected the batch")
 	}
 	waitForApplied(t, follower, uint64(len(entries)))
@@ -340,5 +351,86 @@ func TestFollowerAppliesRemovalBeforeLaterReaddAndPromotion(t *testing.T) {
 		if peer.ID == "node3" && peer.Address != "127.0.0.1:19333" {
 			t.Fatalf("node3 address = %s, want the re-added address", peer.Address)
 		}
+	}
+}
+
+// A follower that saved the #36 batch but crashed before applying its
+// Finalize must still start: the Begin after it proves it committed.
+func TestFollowerRestartsAfterUnappliedReaddBatch(t *testing.T) {
+	storage, err := NewFileStorage(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := func(kind CommandType, c VoterConfiguration) Command {
+		command, err := configurationCommand(kind, c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return command
+	}
+	all, kept := []string{"node1", "node2", "node3"}, []string{"node1", "node2"}
+	commands := []Command{
+		{Type: CommandNoop},
+		cfg(CommandBeginJointConfiguration, VoterConfiguration{Joint: true, OldVoters: all, NewVoters: kept}),
+		cfg(CommandFinalizeConfiguration, VoterConfiguration{OldVoters: kept}),
+		{Type: CommandRemoveMember, Key: "node3"},
+		{Type: CommandAddLearner, Key: "node3", Value: "127.0.0.1:19333"},
+		cfg(CommandBeginJointConfiguration, VoterConfiguration{Joint: true, OldVoters: kept, NewVoters: all}),
+	}
+	var entries []LogEntry
+	for i, c := range commands {
+		entries = append(entries, LogEntry{Index: uint64(i + 1), Term: 1, Command: c})
+	}
+	if err := storage.SaveLog(entries); err != nil {
+		t.Fatal(err)
+	}
+	peers := []Peer{{ID: "node1", Address: "127.0.0.1:9001"}, {ID: "node3", Address: "127.0.0.1:9003"}}
+	node, err := NewNodeWithRaftTransportPeers("node2", peers, storage, nil, make(chan ApplyMsg, 1), make(chan AppliedMsg, 1))
+	if err != nil {
+		t.Fatalf("restart failed: %v", err)
+	}
+	// The server then restores the snapshot's configuration, which rebuilds
+	// the voter configuration from the log a second time.
+	data, err := json.Marshal(VoterConfiguration{OldVoters: all})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := node.RestoreSnapshotVoterConfiguration(data, 0); err != nil {
+		t.Fatalf("snapshot restore at startup failed: %v", err)
+	}
+	// If it wins the next election, it must be able to append its no-op.
+	node.mu.Lock()
+	defer node.mu.Unlock()
+	if _, err := node.appendEntryLocked(Command{Type: CommandNoop}); err != nil {
+		t.Fatalf("restarted node cannot append: %v", err)
+	}
+}
+
+// The #36 rule trusts a Begin after a Finalize; that only holds because a
+// leader cannot append such a Begin until the Finalize is committed.
+func TestLeaderCannotBeginBeforeFinalizeCommits(t *testing.T) {
+	cluster := newTestCluster(t, "node1", "node2", "node3")
+	node := cluster.Node("node1")
+	cfg := func(kind CommandType, c VoterConfiguration) Command {
+		command, err := configurationCommand(kind, c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return command
+	}
+	all, kept := []string{"node1", "node2", "node3"}, []string{"node1", "node2"}
+	node.mu.Lock()
+	defer node.mu.Unlock()
+	for _, c := range []Command{
+		{Type: CommandNoop},
+		cfg(CommandBeginJointConfiguration, VoterConfiguration{Joint: true, OldVoters: all, NewVoters: kept}),
+		cfg(CommandFinalizeConfiguration, VoterConfiguration{OldVoters: kept}),
+	} {
+		if _, err := node.appendEntryLocked(c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := node.appendEntryLocked(cfg(CommandBeginJointConfiguration, VoterConfiguration{Joint: true, OldVoters: kept, NewVoters: all})); err == nil {
+		t.Fatal("leader appended a Begin after an uncommitted Finalize")
 	}
 }

@@ -220,6 +220,12 @@ func (s *FileStorage) ReconcileSnapshot(metadata snapshot.Metadata) error {
 	}
 	remaining := make([]LogEntry, 0, len(entries))
 	for _, entry := range entries {
+		// A different term at the snapshot index means the local suffix is
+		// from another history; drop it as remainingAfterSnapshotLocked does.
+		if entry.Index == metadata.LastIncludedIndex && entry.Term != metadata.LastIncludedTerm {
+			remaining = remaining[:0]
+			break
+		}
 		if entry.Index > metadata.LastIncludedIndex {
 			remaining = append(remaining, entry)
 		}
@@ -365,19 +371,7 @@ func (s *FileStorage) LoadLog() ([]LogEntry, error) {
 	// Migrate the original JSON-array format to append-friendly JSON Lines on
 	// load. Existing data directories therefore remain compatible.
 	if trimmed[0] == '[' {
-		var entries []LogEntry
-		if err := json.Unmarshal(trimmed, &entries); err != nil {
-			return nil, err
-		}
-		migrated, err := encodeLogLines(entries)
-		if err != nil {
-			return nil, err
-		}
-		s.closeLogLocked()
-		if err := writeFileAtomic(s.logPath, migrated); err != nil {
-			return nil, err
-		}
-		return entries, nil
+		return s.migrateLegacyLogLocked(trimmed)
 	}
 
 	// A crash can interrupt AppendLog mid-write. Complete records end in '\n'
@@ -398,11 +392,31 @@ func (s *FileStorage) LoadLog() ([]LogEntry, error) {
 	lines := bytes.Split(trimmed, []byte{'\n'})
 	entries := make([]LogEntry, 0, len(lines))
 	for _, line := range lines {
+		if len(bytes.TrimSpace(line)) == 0 {
+			continue // a blank line would otherwise break every later load
+		}
 		var entry LogEntry
 		if err := json.Unmarshal(line, &entry); err != nil {
 			return nil, err
 		}
 		entries = append(entries, entry)
+	}
+	return entries, nil
+}
+
+// migrateLegacyLogLocked rewrites a JSON-array log as JSON Lines.
+func (s *FileStorage) migrateLegacyLogLocked(data []byte) ([]LogEntry, error) {
+	var entries []LogEntry
+	if err := json.Unmarshal(data, &entries); err != nil {
+		return nil, err
+	}
+	migrated, err := encodeLogLines(entries)
+	if err != nil {
+		return nil, err
+	}
+	s.closeLogLocked()
+	if err := writeFileAtomic(s.logPath, migrated); err != nil {
+		return nil, err
 	}
 	return entries, nil
 }
