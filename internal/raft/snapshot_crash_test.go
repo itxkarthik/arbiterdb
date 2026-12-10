@@ -2,8 +2,10 @@ package raft
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/itxkarthik/arbiterdb/internal/snapshot"
@@ -84,10 +86,15 @@ func TestRealSnapshotWritesRecoverAfterACrashAtEachWrite(t *testing.T) {
 		snapTerm    uint64
 		wantSuffix  []uint64
 		wantApplied uint64
+		wantMembers string // after the snapshot is saved
 	}{
-		{"create", 4, func(n *Node) error { return n.CreateSnapshot(3, []byte("state")) }, 1, []uint64{4, 5}, 4},
-		{"install, same history", 2, installAt(3, 1), 1, []uint64{4, 5}, 3},
-		{"install, other history", 2, installAt(3, 2), 2, nil, 3},
+		{"create", 4, func(n *Node) error { return n.CreateSnapshot(3, []byte("state")) }, 1, []uint64{4, 5}, 4, allMembers},
+		{"install, same history", 2, installAt(3, 1, nil, nil), 1, []uint64{4, 5}, 3, allMembers},
+		{"install, other history", 2, installAt(3, 2, nil, nil), 2, nil, 3, allMembers},
+		// The leader's snapshot no longer has node3, so installing it also
+		// rewrites the membership file.
+		{"install, node3 removed", 2, installAt(3, 1, mustJSON(t, VoterConfiguration{OldVoters: []string{"node1", "node2"}, Index: 2}), []byte(`["node1"]`)),
+			1, []uint64{4, 5}, 3, "peers=[node1] voters=[node1 node2]"},
 	} {
 		for crashAt := 0; ; crashAt++ {
 			if crashAt > 20 {
@@ -100,9 +107,9 @@ func TestRealSnapshotWritesRecoverAfterACrashAtEachWrite(t *testing.T) {
 			}
 			node, saved := restart(t, raftDir, snapDir)
 			got := describeRecovered(node)
-			want := fmt.Sprintf("boundary=0/0 log=[1 2 3 4 5] applied=%d", test.applied)
+			want := fmt.Sprintf("boundary=0/0 log=[1 2 3 4 5] applied=%d %s", test.applied, allMembers)
 			if saved {
-				want = fmt.Sprintf("boundary=3/%d log=%v applied=%d", test.snapTerm, test.wantSuffix, test.wantApplied)
+				want = fmt.Sprintf("boundary=3/%d log=%v applied=%d %s", test.snapTerm, test.wantSuffix, test.wantApplied, test.wantMembers)
 			}
 			if got != want {
 				t.Fatalf("%s, crash at write %d: got %s, want %s", test.name, crashAt, got, want)
@@ -114,11 +121,25 @@ func TestRealSnapshotWritesRecoverAfterACrashAtEachWrite(t *testing.T) {
 	}
 }
 
-func installAt(index, term uint64) func(*Node) error {
+const allMembers = "peers=[node1 node3] voters=[node1 node2 node3]"
+
+// installAt installs a leader's snapshot; nil voters and peers leave the
+// membership as it is.
+func installAt(index, term uint64, voters, peers []byte) func(*Node) error {
 	return func(n *Node) error {
-		_, err := n.HandleInstallSnapshot(context.Background(), InstallSnapshotRequest{Term: 2, LeaderID: "node1", LastIncludedIndex: index, LastIncludedTerm: term, Data: []byte("state")})
+		_, err := n.HandleInstallSnapshot(context.Background(), InstallSnapshotRequest{
+			Term: 2, LeaderID: "node1", LastIncludedIndex: index, LastIncludedTerm: term, Data: []byte("state"),
+			VoterConfiguration: voters, Peers: peers,
+		})
 		return err
 	}
+}
+
+func mustJSON(t *testing.T, value any) []byte {
+	t.Helper()
+	data, err := json.Marshal(value)
+	mustDo(t, err)
+	return data
 }
 
 // runUntilCrash builds a node whose log holds entries 1..5 in term 1, then
@@ -186,5 +207,6 @@ func describeRecovered(n *Node) string {
 	for _, entry := range n.log {
 		indexes = append(indexes, entry.Index)
 	}
-	return fmt.Sprintf("boundary=%d/%d log=%v applied=%d", n.lastIncludedIndex, n.lastIncludedTerm, indexes, n.lastApplied)
+	peers := slices.Sorted(slices.Values(n.peers))
+	return fmt.Sprintf("boundary=%d/%d log=%v applied=%d peers=%v voters=%v", n.lastIncludedIndex, n.lastIncludedTerm, indexes, n.lastApplied, peers, slices.Sorted(slices.Values(n.committedVoterConfiguration.OldVoters)))
 }
