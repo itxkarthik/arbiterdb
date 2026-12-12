@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -46,6 +47,8 @@ func main() {
 }
 
 func run(cfg config.NodeConfig) error {
+	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	serverLog := logger.With("node", cfg.NodeID)
 	if err := os.MkdirAll(cfg.DataDir, 0o755); err != nil {
 		return fmt.Errorf("create data directory: %w", err)
 	}
@@ -131,14 +134,14 @@ func run(cfg config.NodeConfig) error {
 	if err := node.RestoreSnapshotPeers(snapshotPeers, lastIncludedIndex); err != nil {
 		return fmt.Errorf("restore snapshot peers: %w", err)
 	}
-	node.SetLogger(log.Default())
+	node.SetLogger(logger)
 	node.SetLeaderAddresses(leaderAddresses)
 	node.SetSnapshotStore(snapshotStore)
 	node.SetSnapshotRequestChannel(snapshotRequestCh)
 	node.SetSnapshotApplyChannel(snapshotApplyCh)
 	node.SetSnapshotThreshold(cfg.SnapshotThreshold)
 
-	go runStateMachine(ctx, machine, applyCh, appliedCh, snapshotRequestCh, snapshotApplyCh)
+	go runStateMachine(ctx, serverLog, machine, applyCh, appliedCh, snapshotRequestCh, snapshotApplyCh)
 
 	// Client, Raft and admin services each get their own server when their
 	// address is configured, and otherwise share the client server.
@@ -197,7 +200,7 @@ func run(cfg config.NodeConfig) error {
 	if metricsServer != nil {
 		go func() {
 			if err := metricsServer.Serve(metricsListener); err != nil && !errors.Is(err, http.ErrServerClosed) {
-				log.Printf("node=%s event=metrics_server_failed error=%q", cfg.NodeID, err)
+				serverLog.Warn("metrics_server_failed", "error", err)
 			}
 		}()
 	}
@@ -237,10 +240,10 @@ func run(cfg config.NodeConfig) error {
 		})
 	}
 	if cfg.AdminToken == "" {
-		log.Printf("node=%s event=admin_unauthenticated detail=%q", cfg.NodeID, "set admin_token to require a bearer token")
+		serverLog.Warn("admin_unauthenticated", "detail", "set admin_token to require a bearer token")
 	}
-	log.Printf("node=%s address=%s raft_address=%s admin_address=%s metrics_address=%s peer_tls=%t event=started",
-		cfg.NodeID, cfg.Address, cmp.Or(cfg.RaftAddress, cfg.Address), cmp.Or(cfg.AdminAddress, cfg.Address), cfg.MetricsAddress, cfg.TLS != nil)
+	serverLog.Info("started", "address", cfg.Address, "raft_address", cmp.Or(cfg.RaftAddress, cfg.Address),
+		"admin_address", cmp.Or(cfg.AdminAddress, cfg.Address), "metrics_address", cfg.MetricsAddress, "peer_tls", cfg.TLS != nil)
 	serving.Wait()
 	// Wait for Raft to stop writing before the deferred closes run.
 	nodeErr := <-runErr
@@ -259,7 +262,7 @@ func run(cfg config.NodeConfig) error {
 // alive until the supervisor sends SIGKILL.
 const shutdownTimeout = 5 * time.Second
 
-func runStateMachine(ctx context.Context, machine *statemachine.KVStateMachine, applyCh <-chan raft.ApplyMsg, appliedCh chan<- raft.AppliedMsg, snapshotRequests <-chan raft.SnapshotRequest, snapshotApplies <-chan raft.SnapshotApplyMsg) {
+func runStateMachine(ctx context.Context, serverLog *slog.Logger, machine *statemachine.KVStateMachine, applyCh <-chan raft.ApplyMsg, appliedCh chan<- raft.AppliedMsg, snapshotRequests <-chan raft.SnapshotRequest, snapshotApplies <-chan raft.SnapshotApplyMsg) {
 	for {
 		select {
 		case <-ctx.Done():
@@ -297,7 +300,7 @@ func runStateMachine(ctx context.Context, machine *statemachine.KVStateMachine, 
 			case saveErr := <-request.Persisted:
 				if saveErr == nil {
 					if err := machine.CompactWAL(request.Index); err != nil {
-						log.Printf("event=wal_compaction_failed index=%d error=%q", request.Index, err)
+						serverLog.Warn("wal_compaction_failed", "index", request.Index, "error", err)
 					}
 				}
 			}

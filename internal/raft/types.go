@@ -6,14 +6,17 @@ import (
 	"strings"
 )
 
+// State is a node's Raft role.
 type State uint8
 
+// Raft roles.
 const (
 	StateFollower State = iota
 	StateCandidate
 	StateLeader
 )
 
+// String returns the lower-case name of s.
 func (s State) String() string {
 	switch s {
 	case StateFollower:
@@ -27,8 +30,10 @@ func (s State) String() string {
 	}
 }
 
+// CommandType says what a Command does.
 type CommandType uint8
 
+// Command types.
 const (
 	CommandUnknown CommandType = iota
 	CommandPut
@@ -42,6 +47,7 @@ const (
 	CommandRemoveMember
 )
 
+// String returns the name of c.
 func (c CommandType) String() string {
 	switch c {
 	case CommandPut:
@@ -63,6 +69,7 @@ func (c CommandType) String() string {
 	}
 }
 
+// Command is the operation a log entry carries.
 type Command struct {
 	RequestID string      `json:"request_id,omitempty"`
 	Type      CommandType `json:"type"`
@@ -70,6 +77,7 @@ type Command struct {
 	Value     string      `json:"value"`
 }
 
+// Validate reports whether c has the fields its type needs.
 func (c Command) Validate() error {
 	if c.Type == CommandNoop {
 		if c.RequestID != "" || c.Key != "" || c.Value != "" {
@@ -109,15 +117,8 @@ func (c Command) Validate() error {
 		}
 		return nil
 	case CommandPut:
-		if c.Key == "" {
-			return fmt.Errorf("key is required")
-		}
 		return nil
 	case CommandDelete:
-		if c.Key == "" {
-			return fmt.Errorf("key is required")
-		}
-
 		if c.Value != "" {
 			return fmt.Errorf("value is not allowed for DELETE command")
 		}
@@ -127,12 +128,14 @@ func (c Command) Validate() error {
 	}
 }
 
+// LogEntry is one entry of the Raft log.
 type LogEntry struct {
 	Index   uint64  `json:"index"`
 	Term    uint64  `json:"term"`
 	Command Command `json:"command"`
 }
 
+// ApplyMsg delivers a committed entry to the state machine.
 type ApplyMsg struct {
 	Index   uint64
 	Term    uint64

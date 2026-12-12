@@ -29,7 +29,7 @@ func (n *Node) advanceCommitIndexLocked() {
 		}
 		if configuration.HasQuorum(acknowledged) {
 			n.commitIndex = index
-			n.logEventLocked("commit_advanced", "commit_index=%d replicas=%d", index, len(acknowledged))
+			n.logEventLocked("commit_advanced", "commit_index", index, "replicas", len(acknowledged))
 			n.notifyProgressLocked()
 			break
 		}

@@ -49,6 +49,7 @@ func (c *ClusterClient) RemoveMember(ctx context.Context, id string) error {
 	})
 }
 
+// AddLearner asks the leader to add a non-voting member.
 func (c *ClusterClient) AddLearner(ctx context.Context, id, address string) error {
 	return c.executeTarget(ctx, func(ctx context.Context, target string, options ...grpc.CallOption) error {
 		admin, err := c.adminForAddress(target)

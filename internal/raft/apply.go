@@ -6,6 +6,7 @@ import (
 	"fmt"
 )
 
+// ErrApplyChannelUnavailable is returned when the node has no apply channels.
 var ErrApplyChannelUnavailable = errors.New("raft apply channels are not configured")
 
 // runApplyLoop delivers committed entries in log order and advances lastApplied
@@ -119,7 +120,7 @@ func (n *Node) runApplyLoop(ctx context.Context) error {
 				n.mu.Lock()
 				n.metrics.snapshotFailures.Add(1)
 				n.snapshotRetryIndex = snapshotIndex + max(n.snapshotThreshold/4, 1)
-				n.logEventLocked("snapshot_failed", "index=%d retry_at=%d error=%q", snapshotIndex, n.snapshotRetryIndex, err)
+				n.logEventLocked("snapshot_failed", "index", snapshotIndex, "retry_at", n.snapshotRetryIndex, "error", err)
 				n.mu.Unlock()
 			}
 		}

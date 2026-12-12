@@ -9,6 +9,7 @@ import (
 	"google.golang.org/grpc/status"
 )
 
+// RaftGRPCServer serves the Raft RPCs between members.
 type RaftGRPCServer struct {
 	api.UnimplementedRaftServiceServer
 
@@ -18,6 +19,7 @@ type RaftGRPCServer struct {
 	snapshotSlot chan struct{}
 }
 
+// NewRaftGRPCServer returns a Raft server for node.
 func NewRaftGRPCServer(node *raft.Node) *RaftGRPCServer {
 	return &RaftGRPCServer{
 		node:         node,
@@ -25,6 +27,7 @@ func NewRaftGRPCServer(node *raft.Node) *RaftGRPCServer {
 	}
 }
 
+// RequestVote passes a vote request to the node.
 func (s *RaftGRPCServer) RequestVote(ctx context.Context, req *api.RequestVoteRequest) (*api.RequestVoteResponse, error) {
 	if req == nil {
 		return nil, status.Error(codes.InvalidArgument, "request cannot be nil")
@@ -50,6 +53,7 @@ func (s *RaftGRPCServer) RequestVote(ctx context.Context, req *api.RequestVoteRe
 	}, nil
 }
 
+// InstallSnapshot passes a snapshot to the node.
 func (s *RaftGRPCServer) InstallSnapshot(ctx context.Context, req *api.InstallSnapshotRequest) (*api.InstallSnapshotResponse, error) {
 	if req == nil {
 		return nil, status.Error(codes.InvalidArgument, "request cannot be nil")
@@ -74,6 +78,7 @@ func (s *RaftGRPCServer) InstallSnapshot(ctx context.Context, req *api.InstallSn
 	return &api.InstallSnapshotResponse{Term: response.Term}, nil
 }
 
+// AppendEntries passes entries or a heartbeat to the node.
 func (s *RaftGRPCServer) AppendEntries(ctx context.Context, req *api.AppendEntriesRequest) (*api.AppendEntriesResponse, error) {
 	if req == nil {
 		return nil, status.Error(codes.InvalidArgument, "request cannot be nil")

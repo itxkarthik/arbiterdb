@@ -44,6 +44,7 @@ func (n *Node) appendEntryLocked(command Command) (LogEntry, error) {
 	return entry, nil
 }
 
+// LastLogIndex returns the index of the last log entry, counting the snapshot.
 func (n *Node) LastLogIndex() uint64 {
 	n.mu.RLock()
 	defer n.mu.RUnlock()
@@ -58,6 +59,7 @@ func (n *Node) lastLogIndexLocked() uint64 {
 	return n.log[len(n.log)-1].Index
 }
 
+// LastLogTerm returns the term of the last log entry, counting the snapshot.
 func (n *Node) LastLogTerm() uint64 {
 	n.mu.RLock()
 	defer n.mu.RUnlock()
@@ -72,6 +74,7 @@ func (n *Node) lastLogTermLocked() uint64 {
 	return n.log[len(n.log)-1].Term
 }
 
+// LogEntries returns a copy of the entries kept after the snapshot.
 func (n *Node) LogEntries() []LogEntry {
 	n.mu.RLock()
 	defer n.mu.RUnlock()

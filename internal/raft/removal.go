@@ -105,13 +105,13 @@ func (n *Node) applyRemoveMemberLocked(id string, index uint64) error {
 	// the active set can include later, unapplied entries (a re-add and
 	// promotion of the same ID) and would wrongly skip this removal.
 	if configurationContains(n.committedVoterConfiguration, id) {
-		n.logEventLocked("remove_member_skipped", "member=%s index=%d reason=voter", id, index)
+		n.logEventLocked("remove_member_skipped", "member", id, "index", index, "reason", "voter")
 		return nil
 	}
 	if id == n.id {
 		// The leader stops replicating to this node; it keeps its data and
 		// never campaigns, since it is not a voter.
-		n.logEventLocked("removed_from_cluster", "index=%d", index)
+		n.logEventLocked("removed_from_cluster", "index", index)
 		return nil
 	}
 	if n.peerAddresses[id] == "" {
@@ -121,7 +121,7 @@ func (n *Node) applyRemoveMemberLocked(id string, index uint64) error {
 	if err := n.dropPeersLocked([]string{id}); err != nil {
 		return fmt.Errorf("persist member removal: %w", err)
 	}
-	n.logEventLocked("member_removed", "member=%s index=%d", id, index)
+	n.logEventLocked("member_removed", "member", id, "index", index)
 	return nil
 }
 
@@ -175,7 +175,7 @@ func (n *Node) restorePeersLocked(data []byte) error {
 	if err := n.dropPeersLocked(stale); err != nil {
 		return fmt.Errorf("persist snapshot peers: %w", err)
 	}
-	n.logEventLocked("snapshot_dropped_peers", "peers=%v", stale)
+	n.logEventLocked("snapshot_dropped_peers", "peers", stale)
 	return nil
 }
 

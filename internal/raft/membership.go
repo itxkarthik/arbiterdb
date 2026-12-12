@@ -10,6 +10,7 @@ import (
 	"strings"
 )
 
+// Errors from adding a learner.
 var (
 	ErrMemberConflict = errors.New("member identity or address already in use")
 	ErrInvalidMember  = errors.New("invalid learner identity or address")
@@ -173,7 +174,7 @@ func (n *Node) applyLearnerLocked(record LearnerRecord) error {
 		n.matchIndex[peer.ID] = 0
 		n.replicationLocks[peer.ID] = &peerReplicator{}
 	}
-	n.logEventLocked("learner_added", "member=%s address=%s index=%d", peer.ID, peer.Address, record.Index)
+	n.logEventLocked("learner_added", "member", peer.ID, "address", peer.Address, "index", record.Index)
 	return nil
 }
 

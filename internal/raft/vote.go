@@ -1,5 +1,6 @@
 package raft
 
+// HandleRequestVote answers a candidate's RequestVote or pre-vote RPC.
 func (n *Node) HandleRequestVote(req RequestVoteRequest) RequestVoteResponse {
 	n.mu.Lock()
 	defer n.mu.Unlock()

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/itxkarthik/arbiterdb/internal/snapshot"
@@ -326,5 +327,15 @@ func mustDo(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestLoadMembershipRefusesAnEmptyObject(t *testing.T) {
+	storage, err := NewFileStorage(t.TempDir())
+	mustDo(t, err)
+	t.Cleanup(func() { _ = storage.Close() })
+	mustDo(t, os.WriteFile(storage.membershipPath, []byte(`{}`), 0o644))
+	if _, err := storage.LoadMembership(); err == nil || !strings.Contains(err.Error(), "no self_role or peers") {
+		t.Fatalf("LoadMembership({}) = %v, want the no-members error", err)
 	}
 }

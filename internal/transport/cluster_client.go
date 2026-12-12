@@ -17,11 +17,13 @@ import (
 	"google.golang.org/grpc/status"
 )
 
+// Client errors.
 var (
 	ErrNoClusterAddresses = errors.New("no cluster addresses configured")
 	ErrLeaderUnavailable  = errors.New("leader is unavailable")
 )
 
+// ClusterClient talks to a cluster, following redirects to the leader.
 type ClusterClient struct {
 	mu sync.Mutex
 
@@ -31,6 +33,7 @@ type ClusterClient struct {
 	clients       map[string]api.KVServiceClient
 }
 
+// NewClusterClient returns a client that tries addresses to find the leader.
 func NewClusterClient(addresses []string) (*ClusterClient, error) {
 	if len(addresses) == 0 {
 		return nil, ErrNoClusterAddresses
@@ -42,6 +45,7 @@ func NewClusterClient(addresses []string) (*ClusterClient, error) {
 	}, nil
 }
 
+// Close closes every connection the client opened.
 func (c *ClusterClient) Close() error {
 	c.mu.Lock()
 	connections := c.connections
@@ -58,6 +62,7 @@ func (c *ClusterClient) Close() error {
 	return errors.Join(errs...)
 }
 
+// Put sets key to value and reports whether the cluster applied it.
 func (c *ClusterClient) Put(ctx context.Context, key, value string) (bool, error) {
 	requestID, err := newRequestID()
 	if err != nil {
@@ -82,6 +87,7 @@ func newRequestID() (string, error) {
 	return hex.EncodeToString(bytes), nil
 }
 
+// Get returns key's value and whether it exists, read linearizably.
 func (c *ClusterClient) Get(ctx context.Context, key string) (string, bool, error) {
 	var value string
 	var exists bool
@@ -96,6 +102,7 @@ func (c *ClusterClient) Get(ctx context.Context, key string) (string, bool, erro
 	return value, exists, err
 }
 
+// Delete removes key and reports whether the cluster applied it.
 func (c *ClusterClient) Delete(ctx context.Context, key string) (bool, error) {
 	requestID, err := newRequestID()
 	if err != nil {

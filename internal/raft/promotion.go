@@ -9,6 +9,8 @@ import (
 	"time"
 )
 
+// ErrConfigurationInProgress is returned when a voter change is requested
+// while another one is still in progress.
 var ErrConfigurationInProgress = errors.New("a voter configuration transition is already in progress")
 
 const promotionTimeout = 30 * time.Second
@@ -227,9 +229,9 @@ func (n *Node) resumeJointConfiguration(ctx context.Context, term uint64) {
 	}
 	n.mu.Lock()
 	if err != nil {
-		n.logEventLocked("joint_configuration_resume_failed", "error=%q", err)
+		n.logEventLocked("joint_configuration_resume_failed", "error", err)
 	} else {
-		n.logEventLocked("joint_configuration_resumed", "voters=%v", newVoters)
+		n.logEventLocked("joint_configuration_resumed", "voters", newVoters)
 	}
 	n.mu.Unlock()
 }

@@ -6,6 +6,7 @@ type StateMachine interface {
 	Apply(command Command) error
 }
 
+// LastApplyError returns the error that stopped the apply loop, if any.
 func (n *Node) LastApplyError() error {
 	n.mu.RLock()
 	defer n.mu.RUnlock()

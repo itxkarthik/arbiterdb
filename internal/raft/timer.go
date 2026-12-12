@@ -2,7 +2,7 @@ package raft
 
 import (
 	"context"
-	"math/rand"
+	"math/rand/v2"
 	"time"
 )
 
@@ -16,8 +16,7 @@ type electionTimeoutFunc func() time.Duration
 func randomElectionTimeout() time.Duration {
 	timeoutRange := maxElectionTimeout - minElectionTimeout
 
-	return minElectionTimeout +
-		time.Duration(rand.Int63n(int64(timeoutRange)))
+	return minElectionTimeout + rand.N(timeoutRange)
 }
 
 func (n *Node) nextElectionTimeout() time.Duration {

@@ -40,6 +40,7 @@ type MetricsSnapshot struct {
 	SnapshotBytesInstalled uint64
 }
 
+// Metrics returns the node's counters and current state.
 func (n *Node) Metrics() MetricsSnapshot {
 	n.mu.RLock()
 	metrics := MetricsSnapshot{

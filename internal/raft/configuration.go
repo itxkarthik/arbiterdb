@@ -7,6 +7,7 @@ import (
 	"sort"
 )
 
+// ErrInvalidConfiguration reports a voter configuration that breaks its rules.
 var ErrInvalidConfiguration = errors.New("invalid voter configuration")
 
 // VoterConfiguration is either stable (OldVoters only) or joint (both sets).
@@ -32,6 +33,7 @@ func bootstrapVoterConfiguration(id string, selfRole MemberRole, addresses map[s
 	return VoterConfiguration{OldVoters: voters}
 }
 
+// Clone returns a deep copy of c.
 func (c VoterConfiguration) Clone() VoterConfiguration {
 	return VoterConfiguration{
 		OldVoters: append([]string(nil), c.OldVoters...),
@@ -41,6 +43,7 @@ func (c VoterConfiguration) Clone() VoterConfiguration {
 	}
 }
 
+// Validate reports whether c is a well-formed stable or joint configuration.
 func (c VoterConfiguration) Validate() error {
 	if len(c.OldVoters) == 0 {
 		return fmt.Errorf("%w: old voter set cannot be empty", ErrInvalidConfiguration)
@@ -302,7 +305,7 @@ func (n *Node) applyVoterConfigurationLocked(entry LogEntry) error {
 		}
 		// A leader that removed itself hands off once the new set is committed.
 		if n.state == StateLeader && !configurationContains(configuration, n.id) {
-			n.logEventLocked("leader_removed_step_down", "index=%d", entry.Index)
+			n.logEventLocked("leader_removed_step_down", "index", entry.Index)
 			if err := n.becomeFollowerLocked(n.currentTerm); err != nil {
 				return err
 			}

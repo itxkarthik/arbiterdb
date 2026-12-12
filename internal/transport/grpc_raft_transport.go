@@ -21,6 +21,7 @@ import (
 // the single-message fallback for peers without streaming is bound by it.
 const MaxRaftMessageBytes = 64 << 20
 
+// GRPCRaftTransport is a raft.RaftTransport over gRPC.
 type GRPCRaftTransport struct {
 	mu sync.Mutex
 
@@ -31,6 +32,7 @@ type GRPCRaftTransport struct {
 	closed      bool
 }
 
+// NewGRPCRaftTransport returns a transport that dials peers with options.
 func NewGRPCRaftTransport(options ...grpc.DialOption) *GRPCRaftTransport {
 	if len(options) == 0 {
 		options = []grpc.DialOption{
@@ -49,6 +51,7 @@ func NewGRPCRaftTransport(options ...grpc.DialOption) *GRPCRaftTransport {
 	}
 }
 
+// RequestVote sends req to peer.
 func (t *GRPCRaftTransport) RequestVote(ctx context.Context, peer string, req raft.RequestVoteRequest) (raft.RequestVoteResponse, error) {
 	client, err := t.clientFor(peer)
 	if err != nil {
@@ -100,6 +103,7 @@ func (t *GRPCRaftTransport) clientFor(peer string) (api.RaftServiceClient, error
 	return client, nil
 }
 
+// Close closes every peer connection.
 func (t *GRPCRaftTransport) Close() error {
 	t.mu.Lock()
 
@@ -129,6 +133,7 @@ func (t *GRPCRaftTransport) Close() error {
 	return errors.Join(closeErrors...)
 }
 
+// InstallSnapshot streams req to peer in chunks.
 func (t *GRPCRaftTransport) InstallSnapshot(ctx context.Context, peer string, req raft.InstallSnapshotRequest) (raft.InstallSnapshotResponse, error) {
 	client, err := t.clientFor(peer)
 	if err != nil {
@@ -159,6 +164,7 @@ func (t *GRPCRaftTransport) InstallSnapshot(ctx context.Context, peer string, re
 	return raft.InstallSnapshotResponse{Term: resp.GetTerm()}, nil
 }
 
+// AppendEntries sends req to peer.
 func (t *GRPCRaftTransport) AppendEntries(ctx context.Context, peer string, req raft.AppendEntriesRequest) (raft.AppendEntriesResponse, error) {
 	client, err := t.clientFor(peer)
 	if err != nil {
