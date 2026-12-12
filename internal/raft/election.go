@@ -7,6 +7,7 @@ import (
 	"time"
 )
 
+// Election errors.
 var (
 	ErrStaleTerm              = errors.New("stale term")
 	ErrInvalidStateTransition = errors.New("invalid Raft state transition")
@@ -53,7 +54,7 @@ func (n *Node) startElectionLocked() (uint64, error) {
 	n.replicationLocks = make(map[string]*peerReplicator)
 
 	n.metrics.electionsStarted.Add(1)
-	n.logEventLocked("election_started", "")
+	n.logEventLocked("election_started")
 	n.notifyProgressLocked()
 
 	return n.currentTerm, nil
@@ -80,7 +81,7 @@ func (n *Node) becomeLeaderLocked() error {
 	n.state = StateLeader
 	n.leaderID = n.id
 	n.metrics.leaderChanges.Add(1)
-	n.logEventLocked("leader_elected", "")
+	n.logEventLocked("leader_elected")
 
 	lastLogIndex := n.lastLogIndexLocked()
 
@@ -109,13 +110,11 @@ func (n *Node) becomeLeaderForTermLocked() error {
 	}
 	entry, err := n.appendEntryLocked(Command{Type: CommandNoop})
 	if err != nil {
-		n.state = StateFollower
-		n.leaderID = ""
-		n.logEventLocked("leader_noop_failed", "error=%q", err)
-		n.notifyProgressLocked()
+		n.logEventLocked("leader_noop_failed", "error", err)
+		_ = n.becomeFollowerLocked(n.currentTerm) // same term: nothing to persist
 		return err
 	}
-	n.logEventLocked("leader_noop_appended", "index=%d", entry.Index)
+	n.logEventLocked("leader_noop_appended", "index", entry.Index)
 	n.advanceCommitIndexLocked()
 	n.notifyProgressLocked()
 	return nil
@@ -158,7 +157,7 @@ func (n *Node) becomeFollowerLocked(term uint64) error {
 	n.replicationLocks = make(map[string]*peerReplicator)
 
 	if previousState != StateFollower || previousTerm != term {
-		n.logEventLocked("became_follower", "previous_state=%s previous_term=%d", previousState.String(), previousTerm)
+		n.logEventLocked("became_follower", "previous_state", previousState.String(), "previous_term", previousTerm)
 	}
 	n.notifyProgressLocked()
 

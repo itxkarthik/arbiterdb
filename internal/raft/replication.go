@@ -163,7 +163,7 @@ func (n *Node) recordReplicationFailure(peer, operation string, err error) {
 		return
 	}
 	n.replicationFailureLog[key] = now
-	n.logEventLocked("replication_rpc_failed", "peer=%s operation=%s error=%q", peer, operation, err)
+	n.logEventLocked("replication_rpc_failed", "peer", peer, "operation", operation, "error", err)
 	n.mu.Unlock()
 }
 

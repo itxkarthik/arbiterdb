@@ -5,6 +5,8 @@ import (
 	"fmt"
 )
 
+// HandleAppendEntries answers a leader's AppendEntries RPC: it checks the term
+// and log match, stores new entries and advances the commit index.
 func (n *Node) HandleAppendEntries(req AppendEntriesRequest) AppendEntriesResponse {
 	n.metrics.appendEntriesReceived.Add(1)
 	n.mu.Lock()

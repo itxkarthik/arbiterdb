@@ -9,14 +9,17 @@ import (
 	"path/filepath"
 	"sync"
 
+	"github.com/itxkarthik/arbiterdb/internal/fsutil"
 	"github.com/itxkarthik/arbiterdb/internal/snapshot"
 )
 
+// Storage errors.
 var (
 	ErrStorageUnavailable = errors.New("raft storage is not configured")
 	ErrMembershipNotFound = errors.New("raft membership not found")
 )
 
+// Storage persists a node's term, vote and log.
 type Storage interface {
 	SaveState(currentTerm uint64, votedFor string) error
 	SaveLog(entries []LogEntry) error
@@ -35,6 +38,7 @@ type membershipStorage interface {
 	LoadMembership() (Membership, error)
 }
 
+// FileStorage is a Storage that keeps each part in its own file in a directory.
 type FileStorage struct {
 	mu             sync.Mutex
 	statePath      string
@@ -45,6 +49,7 @@ type FileStorage struct {
 	logFile *os.File
 }
 
+// NewFileStorage returns a FileStorage in directory, creating it if needed.
 func NewFileStorage(directory string) (*FileStorage, error) {
 	if err := os.MkdirAll(directory, 0o755); err != nil {
 		return nil, err
@@ -74,35 +79,7 @@ type snapshotBoundaryStorage interface {
 	LoadSnapshotBoundary() (index uint64, term uint64, err error)
 }
 
-func writeFileAtomic(path string, data []byte) error {
-	tempPath := path + ".tmp"
-	file, err := os.OpenFile(tempPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
-	if err != nil {
-		return err
-	}
-	if _, err := file.Write(data); err != nil {
-		_ = file.Close()
-		return err
-	}
-	if err := file.Sync(); err != nil {
-		_ = file.Close()
-		return err
-	}
-	if err := file.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tempPath, path); err != nil {
-		return err
-	}
-
-	directory, err := os.Open(filepath.Dir(path))
-	if err != nil {
-		return err
-	}
-	defer directory.Close()
-	return directory.Sync()
-}
-
+// SaveMembership persists membership.
 func (s *FileStorage) SaveMembership(membership Membership) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -110,9 +87,10 @@ func (s *FileStorage) SaveMembership(membership Membership) error {
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(s.membershipPath, data)
+	return fsutil.WriteFileAtomic(s.membershipPath, data)
 }
 
+// LoadMembership returns the saved membership, or ErrMembershipNotFound.
 func (s *FileStorage) LoadMembership() (Membership, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -125,10 +103,13 @@ func (s *FileStorage) LoadMembership() (Membership, error) {
 	}
 	var membership Membership
 	if err := json.Unmarshal(data, &membership); err == nil {
-		if membership.Peers != nil || membership.SelfRole != "" {
-			membership.SelfRole = normalizeMemberRole(membership.SelfRole)
-			return membership, nil
+		// An object with neither field would read as a lone voter, which could
+		// elect itself; refuse it instead.
+		if membership.Peers == nil && membership.SelfRole == "" {
+			return Membership{}, fmt.Errorf("membership file has no self_role or peers")
 		}
+		membership.SelfRole = normalizeMemberRole(membership.SelfRole)
+		return membership, nil
 	}
 
 	// Compatibility with the initial peer-directory array format.
@@ -139,6 +120,7 @@ func (s *FileStorage) LoadMembership() (Membership, error) {
 	return Membership{SelfRole: MemberVoter, Peers: peers}, nil
 }
 
+// SaveState persists the current term and vote.
 func (s *FileStorage) SaveState(currentTerm uint64, votedFor string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -152,6 +134,7 @@ func (s *FileStorage) SaveState(currentTerm uint64, votedFor string) error {
 	return s.savePersistentStateLocked(state)
 }
 
+// LoadState returns the saved term and vote, or zero values if none.
 func (s *FileStorage) LoadState() (currentTerm uint64, votedFor string, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -163,6 +146,7 @@ func (s *FileStorage) LoadState() (currentTerm uint64, votedFor string, err erro
 	return state.CurrentTerm, state.VotedFor, nil
 }
 
+// SaveAppliedIndex persists the highest applied index.
 func (s *FileStorage) SaveAppliedIndex(index uint64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -175,6 +159,7 @@ func (s *FileStorage) SaveAppliedIndex(index uint64) error {
 	return s.savePersistentStateLocked(state)
 }
 
+// SaveSnapshotBoundary persists the index and term of the last snapshot.
 func (s *FileStorage) SaveSnapshotBoundary(index uint64, term uint64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -187,6 +172,7 @@ func (s *FileStorage) SaveSnapshotBoundary(index uint64, term uint64) error {
 	return s.savePersistentStateLocked(state)
 }
 
+// LoadSnapshotBoundary returns the saved snapshot index and term.
 func (s *FileStorage) LoadSnapshotBoundary() (uint64, uint64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -251,6 +237,7 @@ func (s *FileStorage) ReconcileSnapshot(metadata snapshot.Metadata) error {
 	return nil
 }
 
+// LoadAppliedIndex returns the saved applied index, or 0 if none.
 func (s *FileStorage) LoadAppliedIndex() (uint64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -283,9 +270,10 @@ func (s *FileStorage) savePersistentStateLocked(state persistentState) error {
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(s.statePath, data)
+	return fsutil.WriteFileAtomic(s.statePath, data)
 }
 
+// SaveLog replaces the saved log with entries.
 func (s *FileStorage) SaveLog(entries []LogEntry) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -295,7 +283,7 @@ func (s *FileStorage) SaveLog(entries []LogEntry) error {
 		return err
 	}
 	s.closeLogLocked()
-	return writeFileAtomic(s.logPath, data)
+	return fsutil.WriteFileAtomic(s.logPath, data)
 }
 
 // Close releases the log append handle; a later append reopens the file.
@@ -352,6 +340,7 @@ func (s *FileStorage) AppendLog(entries []LogEntry) error {
 	return nil
 }
 
+// LoadLog returns the saved log entries.
 func (s *FileStorage) LoadLog() ([]LogEntry, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -380,7 +369,7 @@ func (s *FileStorage) LoadLog() ([]LogEntry, error) {
 	if end := bytes.LastIndexByte(data, '\n'); end != len(data)-1 {
 		data = data[:end+1]
 		s.closeLogLocked()
-		if err := writeFileAtomic(s.logPath, data); err != nil {
+		if err := fsutil.WriteFileAtomic(s.logPath, data); err != nil {
 			return nil, fmt.Errorf("truncate torn Raft log tail: %w", err)
 		}
 		trimmed = bytes.TrimSpace(data)
@@ -415,7 +404,7 @@ func (s *FileStorage) migrateLegacyLogLocked(data []byte) ([]LogEntry, error) {
 		return nil, err
 	}
 	s.closeLogLocked()
-	if err := writeFileAtomic(s.logPath, migrated); err != nil {
+	if err := fsutil.WriteFileAtomic(s.logPath, migrated); err != nil {
 		return nil, err
 	}
 	return entries, nil
@@ -461,6 +450,8 @@ func (n *Node) persistAppendedLogEntriesLocked(entries []LogEntry) error {
 	return n.storage.SaveLog(combined)
 }
 
+// SetStorage loads the node's state from storage and persists to it from now
+// on.
 func (n *Node) SetStorage(storage Storage) error {
 	if storage == nil {
 		return ErrStorageUnavailable

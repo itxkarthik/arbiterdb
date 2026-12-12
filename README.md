@@ -267,12 +267,12 @@ created and installed snapshots
 installed snapshot bytes
 ```
 
-Raft lifecycle events use structured standard-library logs, for example:
+Raft lifecycle events are logged with `log/slog` as `key=value` text on stderr, for example:
 
 ```text
-node=node2 state=candidate term=4 event=election_started
-node=node2 state=leader term=4 event=leader_elected
-node=node2 state=leader term=4 event=commit_advanced commit_index=18 replicas=2
+time=2026-12-13T10:15:02.114Z level=INFO msg=election_started node=node2 state=candidate term=4
+time=2026-12-13T10:15:02.131Z level=INFO msg=leader_elected node=node2 state=leader term=4
+time=2026-12-13T10:15:02.140Z level=INFO msg=commit_advanced node=node2 state=leader term=4 commit_index=18 replicas=2
 ```
 
 Metrics are optional; omit `metrics_address` to disable the HTTP listener. The metrics endpoint is intentionally unauthenticated for local development and must not be exposed publicly without network controls or an authenticated proxy.
@@ -412,7 +412,7 @@ Dynamic membership is represented by committed Raft configuration log entries. D
 
 - General joint-consensus configuration replacement
 - TLS for client and admin ports
-- CI workflows and release automation
+- Release automation
 
 ## Repository layout
 
@@ -421,6 +421,7 @@ api/                 protobuf and generated gRPC API
 cmd/client/          cluster-aware CLI
 cmd/server/          node process and state-machine worker
 config/              three-node local configuration
+internal/fsutil/     crash-safe atomic file writes
 internal/kv/         concurrent KV store
 internal/raft/       Raft consensus, persistence, snapshots, and tests
 internal/snapshot/   atomic file-backed snapshot storage
@@ -429,3 +430,7 @@ internal/transport/  gRPC servers, Raft transport, and cluster client
 internal/wal/        state-machine write-ahead log
 scripts/             cluster lifecycle and benchmark scripts
 ```
+
+## License
+
+MIT. See [LICENSE](LICENSE).

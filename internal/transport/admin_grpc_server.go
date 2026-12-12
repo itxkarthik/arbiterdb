@@ -12,6 +12,7 @@ import (
 	"google.golang.org/grpc/status"
 )
 
+// AdminGRPCServer serves the membership admin API.
 type AdminGRPCServer struct {
 	api.UnimplementedAdminServiceServer
 
@@ -21,6 +22,7 @@ type AdminGRPCServer struct {
 	adminAddresses map[string]string
 }
 
+// NewAdminGRPCServer returns an admin server for node.
 func NewAdminGRPCServer(node *raft.Node) *AdminGRPCServer {
 	return &AdminGRPCServer{node: node}
 }
@@ -40,6 +42,7 @@ func (s *AdminGRPCServer) proposalStatus(ctx context.Context, err error) error {
 	return raftProposalStatus(ctx, err)
 }
 
+// ListMembers returns the cluster's members and their roles.
 func (s *AdminGRPCServer) ListMembers(_ context.Context, req *api.ListMembersRequest) (*api.ListMembersResponse, error) {
 	if req == nil {
 		return nil, status.Error(codes.InvalidArgument, "request cannot be nil")
@@ -97,6 +100,7 @@ func (s *AdminGRPCServer) WaitLearner(ctx context.Context, req *api.WaitLearnerR
 	}
 }
 
+// PromoteLearner turns a caught-up learner into a voter.
 func (s *AdminGRPCServer) PromoteLearner(ctx context.Context, req *api.PromoteLearnerRequest) (*api.PromoteLearnerResponse, error) {
 	if req == nil || strings.TrimSpace(req.GetId()) == "" {
 		return nil, status.Error(codes.InvalidArgument, "member ID cannot be empty")
@@ -125,6 +129,7 @@ func (s *AdminGRPCServer) PromoteLearner(ctx context.Context, req *api.PromoteLe
 	}
 }
 
+// RemoveMember removes a member from the cluster.
 func (s *AdminGRPCServer) RemoveMember(ctx context.Context, req *api.RemoveMemberRequest) (*api.RemoveMemberResponse, error) {
 	if req == nil || strings.TrimSpace(req.GetId()) == "" {
 		return nil, status.Error(codes.InvalidArgument, "member ID cannot be empty")
@@ -149,6 +154,7 @@ func (s *AdminGRPCServer) RemoveMember(ctx context.Context, req *api.RemoveMembe
 	}
 }
 
+// AddLearner adds a non-voting member.
 func (s *AdminGRPCServer) AddLearner(ctx context.Context, req *api.AddLearnerRequest) (*api.AddLearnerResponse, error) {
 	if req == nil {
 		return nil, status.Error(codes.InvalidArgument, "request cannot be nil")

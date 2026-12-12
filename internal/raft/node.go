@@ -3,24 +3,27 @@
 package raft
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
-	"io"
-	"log"
+	"log/slog"
 	"sync"
 	"time"
 
 	"github.com/itxkarthik/arbiterdb/internal/snapshot"
 )
 
+// MemberRole is a cluster member's role: voter or learner.
 type MemberRole string
 
+// Member roles.
 const (
 	MemberVoter   MemberRole = "voter"
 	MemberLearner MemberRole = "learner"
 )
 
+// Peer is another member of the cluster.
 type Peer struct {
 	ID      string     `json:"id"`
 	Address string     `json:"address"`
@@ -34,8 +37,11 @@ func normalizeMemberRole(role MemberRole) MemberRole {
 	return role
 }
 
+// IsVoter reports whether p votes; an empty role means voter.
 func (p Peer) IsVoter() bool { return normalizeMemberRole(p.Role) == MemberVoter }
 
+// Membership is the membership a node persists: its own role, its peers,
+// learner records and the committed voter configuration.
 type Membership struct {
 	SelfRole       MemberRole         `json:"self_role"`
 	Peers          []Peer             `json:"peers"`
@@ -43,6 +49,7 @@ type Membership struct {
 	Configuration  VoterConfiguration `json:"voter_configuration,omitempty"`
 }
 
+// Status is a point-in-time summary of a node.
 type Status struct {
 	ID            string
 	State         State
@@ -53,6 +60,7 @@ type Status struct {
 	LastApplied   uint64
 }
 
+// Node is one Raft member. Its methods are safe for concurrent use.
 type Node struct {
 	mu             sync.RWMutex
 	membershipGate chan struct{}
@@ -108,7 +116,7 @@ type Node struct {
 	applyErr   error
 	runContext context.Context
 	metrics    nodeMetrics
-	logger     *log.Logger
+	logger     *slog.Logger
 
 	progressCh        chan struct{}
 	done              chan struct{} // closed once Run starts stopping
@@ -122,6 +130,7 @@ type Node struct {
 	snapshotRetryIndex uint64
 }
 
+// NewNode returns a node with no transport, for single-node and test use.
 func NewNode(id string, peers []string, storage Storage, applyCh chan ApplyMsg, appliedCh chan AppliedMsg) (*Node, error) {
 	if storage == nil {
 		return nil, ErrStorageUnavailable
@@ -192,10 +201,12 @@ func newNodeWithMembership(id string, selfRole MemberRole, peers []string, peerA
 		progressCh:                  make(chan struct{}),
 		done:                        make(chan struct{}),
 		leaderAddresses:             make(map[string]string),
-		logger:                      log.New(io.Discard, "", 0),
+		logger:                      slog.New(slog.DiscardHandler),
 	}
 }
 
+// NewNodeWithVoteTransport returns a node that can run elections but not
+// replicate.
 func NewNodeWithVoteTransport(id string, peers []string, storage Storage, transport VoteTransport, applyCh chan ApplyMsg, appliedCh chan AppliedMsg) (*Node, error) {
 	node, err := NewNode(id, peers, storage, applyCh, appliedCh)
 	if err != nil {
@@ -205,6 +216,7 @@ func NewNodeWithVoteTransport(id string, peers []string, storage Storage, transp
 	return node, nil
 }
 
+// NewNodeWithRaftTransport returns a node whose peers are all voters.
 func NewNodeWithRaftTransport(id string, peers []string, storage Storage, transport RaftTransport, applyCh chan ApplyMsg, appliedCh chan AppliedMsg) (*Node, error) {
 	node, err := NewNodeWithVoteTransport(id, peers, storage, transport, applyCh, appliedCh)
 	if err != nil {
@@ -221,6 +233,8 @@ func NewNodeWithRaftTransportPeers(id string, peers []Peer, storage Storage, tra
 	return NewNodeWithRaftTransportMembership(id, MemberVoter, peers, storage, transport, applyCh, appliedCh)
 }
 
+// NewNodeWithRaftTransportMembership returns a node with explicit roles for
+// itself and each peer.
 func NewNodeWithRaftTransportMembership(id string, selfRole MemberRole, peers []Peer, storage Storage, transport RaftTransport, applyCh chan ApplyMsg, appliedCh chan AppliedMsg) (*Node, error) {
 	peerIDs := make([]string, 0, len(peers))
 	addresses := make(map[string]string, len(peers))
@@ -328,28 +342,25 @@ func (n *Node) loadOrPersistPeerDirectory() error {
 	return nil
 }
 
-func (n *Node) SetLogger(logger *log.Logger) {
+// SetLogger sets where the node logs its events; nil discards them.
+func (n *Node) SetLogger(logger *slog.Logger) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if logger == nil {
-		n.logger = log.New(io.Discard, "", 0)
-		return
-	}
-	n.logger = logger
+	n.logger = cmp.Or(logger, slog.New(slog.DiscardHandler))
 }
 
-func (n *Node) logEventLocked(event string, details string, args ...any) {
-	if n.logger == nil {
-		return
-	}
-	prefixArgs := []any{n.id, n.state.String(), n.currentTerm, event}
-	n.logger.Printf("node=%s state=%s term=%d event=%s "+details, append(prefixArgs, args...)...)
+// logEventLocked logs event with the node's identity and term; attrs are
+// alternating keys and values, as for slog.
+func (n *Node) logEventLocked(event string, attrs ...any) {
+	n.logger.Info(event, append([]any{"node", n.id, "state", n.state.String(), "term", n.currentTerm}, attrs...)...)
 }
 
+// ID returns the node's identifier.
 func (n *Node) ID() string {
 	return n.id
 }
 
+// Status returns a summary of the node's current state.
 func (n *Node) Status() Status {
 	n.mu.RLock()
 	defer n.mu.RUnlock()
@@ -365,24 +376,30 @@ func (n *Node) Status() Status {
 	}
 }
 
+// Peers returns the identifiers of the other members.
 func (n *Node) Peers() []string {
 	n.mu.RLock()
 	defer n.mu.RUnlock()
 	return append([]string(nil), n.peers...)
 }
 
+// LeaderID returns the leader this node last heard from, or "" if unknown.
 func (n *Node) LeaderID() string {
 	n.mu.RLock()
 	defer n.mu.RUnlock()
 	return n.leaderID
 }
 
+// SetSnapshotThreshold makes the node snapshot once this many entries have
+// been applied since the last snapshot; 0 turns automatic snapshots off.
 func (n *Node) SetSnapshotThreshold(threshold uint64) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.snapshotThreshold = threshold
 }
 
+// SetSnapshotRequestChannel sets where the node asks the state machine for
+// snapshot data.
 func (n *Node) SetSnapshotRequestChannel(requests chan SnapshotRequest) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -397,12 +414,15 @@ func (n *Node) SetSnapshotApplyChannel(messages chan SnapshotApplyMsg) {
 	n.snapshotApplyCh = messages
 }
 
+// SetSnapshotStore sets where snapshots are saved and loaded.
 func (n *Node) SetSnapshotStore(store snapshot.Store) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.snapshotStore = store
 }
 
+// SetLeaderAddresses maps member IDs to the client addresses that redirects
+// name.
 func (n *Node) SetLeaderAddresses(addresses map[string]string) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -426,10 +446,12 @@ func (n *Node) peerAddress(peerID string) string {
 	return n.peerAddressLocked(peerID)
 }
 
+// PeerDirectory returns the other members with their addresses and roles.
 func (n *Node) PeerDirectory() []Peer {
 	return n.Membership().Peers
 }
 
+// Membership returns a copy of the node's current membership.
 func (n *Node) Membership() Membership {
 	n.mu.RLock()
 	defer n.mu.RUnlock()
@@ -444,6 +466,7 @@ func (n *Node) membershipLocked() Membership {
 	return Membership{SelfRole: n.selfRole, Peers: peers, LearnerRecords: append([]LearnerRecord(nil), n.learnerRecords...), Configuration: n.committedVoterConfiguration.Clone()}
 }
 
+// IsVoter reports whether this node is a voter in the active configuration.
 func (n *Node) IsVoter() bool {
 	n.mu.RLock()
 	defer n.mu.RUnlock()
@@ -469,36 +492,42 @@ func (n *Node) voterPeerIDsLocked() []string {
 	return voters
 }
 
+// NotLeaderError returns an error naming the known leader, for redirects.
 func (n *Node) NotLeaderError() *NotLeaderError {
 	n.mu.RLock()
 	defer n.mu.RUnlock()
 	return &NotLeaderError{LeaderID: n.leaderID, LeaderAddress: n.leaderAddressLocked()}
 }
 
+// State returns whether the node is a follower, candidate or leader.
 func (n *Node) State() State {
 	n.mu.RLock()
 	defer n.mu.RUnlock()
 	return n.state
 }
 
+// CurrentTerm returns the node's current term.
 func (n *Node) CurrentTerm() uint64 {
 	n.mu.RLock()
 	defer n.mu.RUnlock()
 	return n.currentTerm
 }
 
+// VotedFor returns the candidate this node voted for in the current term.
 func (n *Node) VotedFor() string {
 	n.mu.RLock()
 	defer n.mu.RUnlock()
 	return n.votedFor
 }
 
+// CommitIndex returns the highest index known to be committed.
 func (n *Node) CommitIndex() uint64 {
 	n.mu.RLock()
 	defer n.mu.RUnlock()
 	return n.commitIndex
 }
 
+// LastApplied returns the highest index applied to the state machine.
 func (n *Node) LastApplied() uint64 {
 	n.mu.RLock()
 	defer n.mu.RUnlock()

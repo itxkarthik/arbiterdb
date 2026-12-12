@@ -15,11 +15,13 @@ import (
 	"github.com/itxkarthik/arbiterdb/internal/wal"
 )
 
+// Configuration errors.
 var (
 	ErrStoreUnavailable = errors.New("KV store is not configured")
 	ErrWALUnavailable   = errors.New("WAL is not configured")
 )
 
+// WALRecord is one applied command as written to the WAL.
 type WALRecord struct {
 	Index   uint64       `json:"index"`
 	Term    uint64       `json:"term"`
@@ -43,6 +45,8 @@ type snapshotState struct {
 	AppliedRequests []string `json:"applied_requests,omitempty"`
 }
 
+// KVStateMachine applies committed commands to a KV store and records them in
+// a WAL so they survive a restart.
 type KVStateMachine struct {
 	mu              sync.Mutex
 	store           *kv.Store
@@ -54,6 +58,7 @@ type KVStateMachine struct {
 	appliedIndex uint64
 }
 
+// NewKVStateMachine returns a state machine over store that logs to walLog.
 func NewKVStateMachine(store *kv.Store, walLog *wal.WAL) *KVStateMachine {
 	return &KVStateMachine{
 		store:           store,
@@ -62,10 +67,13 @@ func NewKVStateMachine(store *kv.Store, walLog *wal.WAL) *KVStateMachine {
 	}
 }
 
+// Apply applies command without a log index.
 func (s *KVStateMachine) Apply(command raft.Command) error {
 	return s.ApplyAt(0, 0, command)
 }
 
+// ApplyAt applies the command committed at index. Indexes already applied and
+// repeated request IDs are skipped.
 func (s *KVStateMachine) ApplyAt(index uint64, term uint64, command raft.Command) error {
 	if err := s.validate(); err != nil {
 		return err
@@ -159,6 +167,7 @@ func (s *KVStateMachine) applyWithoutWAL(command raft.Command) error {
 
 var _ raft.StateMachine = (*KVStateMachine)(nil)
 
+// Snapshot encodes the store, applied index and seen request IDs.
 func (s *KVStateMachine) Snapshot() ([]byte, error) {
 	if err := s.validate(); err != nil {
 		return nil, err
@@ -181,6 +190,7 @@ func (s *KVStateMachine) Snapshot() ([]byte, error) {
 	return json.Marshal(snapshotState{Data: data, Requests: requests})
 }
 
+// RestoreSnapshot replaces the state with a Snapshot's contents.
 func (s *KVStateMachine) RestoreSnapshot(data []byte) error {
 	if err := s.validate(); err != nil {
 		return err
@@ -280,10 +290,13 @@ func (s *KVStateMachine) CompactWAL(index uint64) error {
 	return s.wal.Rewrite(kept)
 }
 
+// Recover replays the whole WAL into the store.
 func (s *KVStateMachine) Recover() error {
 	return s.RecoverAfter(0)
 }
 
+// RecoverAfter replays the WAL records after lastIncludedIndex, the index the
+// restored snapshot already covers.
 func (s *KVStateMachine) RecoverAfter(lastIncludedIndex uint64) error {
 	if err := s.validate(); err != nil {
 		return err

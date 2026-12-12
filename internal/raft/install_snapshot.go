@@ -32,14 +32,11 @@ func (n *Node) HandleInstallSnapshot(ctx context.Context, req InstallSnapshotReq
 	}
 
 	if req.LastIncludedIndex <= n.lastIncludedIndex || req.LastIncludedIndex <= n.lastApplied {
-		if req.Term > n.currentTerm {
-			if err := n.becomeFollowerLocked(req.Term); err != nil {
-				response := InstallSnapshotResponse{Term: n.currentTerm}
-				n.mu.Unlock()
-				return response, err
-			}
+		if err := n.becomeFollowerLocked(req.Term); err != nil {
+			response := InstallSnapshotResponse{Term: n.currentTerm}
+			n.mu.Unlock()
+			return response, err
 		}
-		n.state = StateFollower
 		n.noteLeaderContactLocked(req.LeaderID)
 		response := InstallSnapshotResponse{Term: n.currentTerm}
 		n.mu.Unlock()
@@ -178,7 +175,7 @@ func (n *Node) HandleInstallSnapshot(ctx context.Context, req InstallSnapshotReq
 	}
 	n.metrics.snapshotsInstalled.Add(1)
 	n.metrics.snapshotBytesInstalled.Add(uint64(len(data)))
-	n.logEventLocked("snapshot_installed", "leader=%s last_included_index=%d last_included_term=%d bytes=%d", req.LeaderID, req.LastIncludedIndex, req.LastIncludedTerm, len(data))
+	n.logEventLocked("snapshot_installed", "leader", req.LeaderID, "last_included_index", req.LastIncludedIndex, "last_included_term", req.LastIncludedTerm, "bytes", len(data))
 	n.notifyProgressLocked()
 	return InstallSnapshotResponse{Term: n.currentTerm}, nil
 }

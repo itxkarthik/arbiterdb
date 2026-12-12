@@ -16,6 +16,7 @@ import (
 	"google.golang.org/grpc/status"
 )
 
+// GRPCServer serves the client KV API.
 type GRPCServer struct {
 	api.UnimplementedKVServiceServer
 
@@ -23,6 +24,7 @@ type GRPCServer struct {
 	node  *raft.Node
 }
 
+// NewGRPCServer returns a KV server for store, replicated by node.
 func NewGRPCServer(store *kv.Store, node *raft.Node) *GRPCServer {
 	return &GRPCServer{
 		store: store,
@@ -30,6 +32,7 @@ func NewGRPCServer(store *kv.Store, node *raft.Node) *GRPCServer {
 	}
 }
 
+// Put replicates a write through Raft and returns once it is applied.
 func (s *GRPCServer) Put(ctx context.Context, req *api.PutRequest) (*api.PutResponse, error) {
 	if req == nil {
 		return nil, status.Error(
@@ -66,6 +69,7 @@ func (s *GRPCServer) Put(ctx context.Context, req *api.PutRequest) (*api.PutResp
 	return &api.PutResponse{Success: true}, nil
 }
 
+// Status returns the node's Raft status.
 func (s *GRPCServer) Status(_ context.Context, req *api.StatusRequest) (*api.StatusResponse, error) {
 	if req == nil {
 		return nil, status.Error(
@@ -92,6 +96,8 @@ func (s *GRPCServer) Status(_ context.Context, req *api.StatusRequest) (*api.Sta
 	}, nil
 }
 
+// Get answers from the leader after a ReadIndex check, so reads are
+// linearizable.
 func (s *GRPCServer) Get(ctx context.Context, req *api.GetRequest) (*api.GetResponse, error) {
 	if req == nil {
 		return nil, status.Error(
@@ -124,6 +130,7 @@ func (s *GRPCServer) Get(ctx context.Context, req *api.GetRequest) (*api.GetResp
 	return &api.GetResponse{Value: value, Exists: exists}, nil
 }
 
+// Delete replicates a delete through Raft and returns once it is applied.
 func (s *GRPCServer) Delete(ctx context.Context, req *api.DeleteRequest) (*api.DeleteResponse, error) {
 	if req == nil {
 		return nil, status.Error(

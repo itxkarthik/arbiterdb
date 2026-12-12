@@ -11,6 +11,7 @@ import (
 	"sync"
 )
 
+// WAL is an append-only log of text records in one file.
 type WAL struct {
 	mu       sync.Mutex
 	filename string
@@ -20,12 +21,14 @@ type WAL struct {
 	file *os.File
 }
 
+// NewWAL returns a WAL backed by filename; the file is created on first append.
 func NewWAL(filename string) *WAL {
 	return &WAL{
 		filename: filename,
 	}
 }
 
+// Append durably adds record, which must not be blank, to the log.
 func (w *WAL) Append(record string) error {
 	if strings.TrimSpace(record) == "" {
 		return fmt.Errorf("WAL record cannot be empty")
@@ -125,6 +128,7 @@ func (w *WAL) Rewrite(records []string) error {
 	return nil
 }
 
+// Replay returns every record in order; a missing file has none.
 func (w *WAL) Replay() ([]string, error) {
 	data, err := os.ReadFile(w.filename)
 	if err != nil {

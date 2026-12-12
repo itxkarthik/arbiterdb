@@ -9,6 +9,7 @@ import (
 	"github.com/itxkarthik/arbiterdb/internal/snapshot"
 )
 
+// SnapshotRequest asks the state machine for its state at Index.
 type SnapshotRequest struct {
 	Index  uint64
 	Term   uint64
@@ -21,11 +22,13 @@ type SnapshotRequest struct {
 
 var errSnapshotNotPersisted = errors.New("snapshot was not persisted")
 
+// SnapshotResult is the state machine's answer to a SnapshotRequest.
 type SnapshotResult struct {
 	Data []byte
 	Err  error
 }
 
+// Snapshot errors.
 var (
 	ErrSnapshotUnavailable              = errors.New("snapshot store is not configured")
 	ErrSnapshotBeyondApplied            = errors.New("snapshot index exceeds last applied")
@@ -36,6 +39,8 @@ var (
 	ErrInvalidSnapshotConfiguration     = errors.New("snapshot contains an invalid voter configuration")
 )
 
+// CreateSnapshotFromStateMachine asks the state machine for its state at index
+// and saves it as a snapshot, compacting the log up to index.
 func (n *Node) CreateSnapshotFromStateMachine(index uint64) error {
 	n.snapshotGate.Lock()
 	defer n.snapshotGate.Unlock()
@@ -150,7 +155,7 @@ func (n *Node) createSnapshot(index uint64, data []byte) error {
 	n.lastIncludedIndex = index
 	n.lastIncludedTerm = entry.Term
 	n.metrics.snapshotsCreated.Add(1)
-	n.logEventLocked("snapshot_created", "last_included_index=%d last_included_term=%d bytes=%d", index, entry.Term, len(data))
+	n.logEventLocked("snapshot_created", "last_included_index", index, "last_included_term", entry.Term, "bytes", len(data))
 	return nil
 }
 

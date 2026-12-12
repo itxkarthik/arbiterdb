@@ -8,6 +8,7 @@ import (
 	"time"
 )
 
+// Errors from learner and membership operations.
 var (
 	ErrMemberNotFound = errors.New("member not found")
 	ErrNotLearner     = errors.New("member is not a learner")
@@ -37,6 +38,8 @@ type MembershipProgress struct {
 	Members     []MemberProgress
 }
 
+// MembershipProgress reports how far each learner has caught up, as seen by
+// this node.
 func (n *Node) MembershipProgress() MembershipProgress {
 	n.mu.RLock()
 	defer n.mu.RUnlock()

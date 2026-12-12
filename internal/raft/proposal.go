@@ -6,17 +6,21 @@ import (
 	"fmt"
 )
 
+// Proposal errors.
 var (
 	ErrNotLeader    = errors.New("node is not the leader")
 	ErrNotCommitted = errors.New("entry was not committed")
 	ErrNotApplied   = errors.New("entry was committed but not applied")
 )
 
+// NotLeaderError is returned to a client that contacted a non-leader. It
+// matches ErrNotLeader with errors.Is.
 type NotLeaderError struct {
 	LeaderID      string
 	LeaderAddress string
 }
 
+// Error describes the leader to retry against, if known.
 func (e *NotLeaderError) Error() string {
 	if e.LeaderID == "" {
 		return "node is not the leader; leader unknown"
@@ -27,8 +31,11 @@ func (e *NotLeaderError) Error() string {
 	return fmt.Sprintf("node is not the leader; leader=%s address=%s", e.LeaderID, e.LeaderAddress)
 }
 
+// Unwrap returns ErrNotLeader.
 func (e *NotLeaderError) Unwrap() error { return ErrNotLeader }
 
+// Propose appends command to the leader's log and waits until it is committed
+// and applied.
 func (n *Node) Propose(ctx context.Context, command Command) (LogEntry, error) {
 	n.metrics.proposals.Add(1)
 	if ctx == nil {
@@ -53,6 +60,7 @@ func (n *Node) Propose(ctx context.Context, command Command) (LogEntry, error) {
 	if command.Type == CommandAddLearner {
 		if err := n.checkLearnerProposalLocked(Peer{ID: command.Key, Address: command.Value, Role: MemberLearner}); err != nil {
 			n.mu.Unlock()
+			n.metrics.proposalFailures.Add(1)
 			return LogEntry{}, err
 		}
 	}
@@ -64,7 +72,7 @@ func (n *Node) Propose(ctx context.Context, command Command) (LogEntry, error) {
 		n.metrics.proposalFailures.Add(1)
 		return LogEntry{}, err
 	}
-	n.logEventLocked("proposal_appended", "index=%d command=%s", entry.Index, command.Type.String())
+	n.logEventLocked("proposal_appended", "index", entry.Index, "command", command.Type.String())
 
 	// This immediately commits in a single-node cluster.
 	n.advanceCommitIndexLocked()

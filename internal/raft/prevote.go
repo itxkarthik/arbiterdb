@@ -140,6 +140,6 @@ func (n *Node) checkQuorum() {
 		return
 	}
 	n.metrics.checkQuorumStepDowns.Add(1)
-	n.logEventLocked("check_quorum_step_down", "window=%s", checkQuorumWindow)
+	n.logEventLocked("check_quorum_step_down", "window", checkQuorumWindow)
 	_ = n.becomeFollowerLocked(n.currentTerm)
 }

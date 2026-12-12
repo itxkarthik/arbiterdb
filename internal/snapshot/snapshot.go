@@ -11,13 +11,17 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+
+	"github.com/itxkarthik/arbiterdb/internal/fsutil"
 )
 
+// Errors from loading a snapshot.
 var (
 	ErrNotFound = errors.New("snapshot not found")
 	ErrCorrupt  = errors.New("snapshot data does not match its checksum")
 )
 
+// Metadata describes the last log entry a snapshot covers.
 type Metadata struct {
 	LastIncludedIndex uint64 `json:"last_included_index"`
 	LastIncludedTerm  uint64 `json:"last_included_term"`
@@ -33,6 +37,7 @@ func DataChecksum(data []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// Snapshot is a saved state-machine state with the membership it was taken in.
 type Snapshot struct {
 	Metadata           Metadata `json:"metadata"`
 	Data               []byte   `json:"data"`
@@ -41,16 +46,19 @@ type Snapshot struct {
 	Peers              []byte   `json:"peers,omitempty"`
 }
 
+// Store saves and loads the latest snapshot.
 type Store interface {
 	Save(Snapshot) error
 	Load() (Snapshot, error)
 }
 
+// FileStore is a Store that keeps the snapshot in one file.
 type FileStore struct {
 	mu   sync.Mutex
 	path string
 }
 
+// NewFileStore returns a FileStore in directory, creating it if needed.
 func NewFileStore(directory string) (*FileStore, error) {
 	if err := os.MkdirAll(directory, 0o755); err != nil {
 		return nil, err
@@ -58,6 +66,7 @@ func NewFileStore(directory string) (*FileStore, error) {
 	return &FileStore{path: filepath.Join(directory, "snapshot.json")}, nil
 }
 
+// Save atomically replaces the stored snapshot.
 func (s *FileStore) Save(snapshot Snapshot) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -66,9 +75,10 @@ func (s *FileStore) Save(snapshot Snapshot) error {
 	if err != nil {
 		return fmt.Errorf("encode snapshot: %w", err)
 	}
-	return writeAtomic(s.path, data)
+	return fsutil.WriteFileAtomic(s.path, data)
 }
 
+// Load returns the stored snapshot, ErrNotFound or ErrCorrupt.
 func (s *FileStore) Load() (Snapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -87,32 +97,4 @@ func (s *FileStore) Load() (Snapshot, error) {
 		return Snapshot{}, fmt.Errorf("%w: %s", ErrCorrupt, s.path)
 	}
 	return snapshot, nil
-}
-
-func writeAtomic(path string, data []byte) error {
-	temporary := path + ".tmp"
-	file, err := os.OpenFile(temporary, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
-	if err != nil {
-		return err
-	}
-	if _, err := file.Write(data); err != nil {
-		_ = file.Close()
-		return err
-	}
-	if err := file.Sync(); err != nil {
-		_ = file.Close()
-		return err
-	}
-	if err := file.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(temporary, path); err != nil {
-		return err
-	}
-	directory, err := os.Open(filepath.Dir(path))
-	if err != nil {
-		return err
-	}
-	defer directory.Close()
-	return directory.Sync()
 }

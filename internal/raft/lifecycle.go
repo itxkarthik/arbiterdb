@@ -35,7 +35,7 @@ func (n *Node) Run(ctx context.Context) error {
 	wg.Go(func() {
 		if err := n.runApplyLoop(ctx); err != nil {
 			n.mu.Lock()
-			n.logEventLocked("apply_loop_failed", "error=%q", err)
+			n.logEventLocked("apply_loop_failed", "error", err)
 			n.mu.Unlock()
 			failure = err
 			cancel(err)
