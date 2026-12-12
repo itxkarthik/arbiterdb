@@ -167,7 +167,7 @@ func (s *KVStateMachine) applyWithoutWAL(command raft.Command) error {
 
 var _ raft.StateMachine = (*KVStateMachine)(nil)
 
-// Snapshot encodes the store, applied index and seen request IDs.
+// Snapshot encodes the store and seen request IDs.
 func (s *KVStateMachine) Snapshot() ([]byte, error) {
 	if err := s.validate(); err != nil {
 		return nil, err
