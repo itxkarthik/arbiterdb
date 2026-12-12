@@ -1,28 +1,37 @@
 # ArbiterDB
 
+[![CI](https://github.com/itxkarthik/arbiterdb/actions/workflows/ci.yml/badge.svg)](https://github.com/itxkarthik/arbiterdb/actions/workflows/ci.yml)
+[![Go version](https://img.shields.io/badge/go-1.25-00ADD8)](go.mod)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 ArbiterDB is a Raft-backed distributed key-value database written in Go. It is an educational systems project focused on the parts that make replicated storage difficult: leader election, majority commit, durable state, safe client retries, log compaction, snapshot recovery, and follower catch-up.
 
 The repository runs as a real three-node local cluster and continues accepting writes after losing one node.
 
 ## Features
 
-- Raft leader election with randomized election timeouts
-- Replicated `PUT` and `DELETE` operations
-- Majority commit before client success
-- Ordered state-machine application with durable acknowledgements
-- Persistent term, vote, applied index, snapshot boundary, and Raft log
-- Incremental append-only log persistence on the normal replication path
-- Client leader discovery, redirect handling, connection reuse, and bounded retries
-- Stable request IDs and state-machine deduplication across retries and restarts
-- Local snapshots and Raft log compaction
-- `InstallSnapshot` catch-up for followers behind the compacted log, streamed in 1 MiB chunks with a SHA-256 checksum
+**Consensus**
+- Raft leader election with randomized timeouts, PreVote and CheckQuorum
+- Majority commit before a client sees success
 - Linearizable reads through ReadIndex
-- PreVote and CheckQuorum, so a partitioned node cannot disrupt a healthy leader
-- Member removal through joint consensus
-- Separate client, Raft and admin listeners, mutual TLS between peers, and an admin bearer token
-- Snapshot-safe preservation of request deduplication state
-- Cluster status command
-- Race-tested unit and in-process cluster tests
+- Runtime membership: add learners, promote them to voters and remove members through joint consensus
+
+**Storage and recovery**
+- Persistent term, vote, applied index, snapshot boundary and an append-only Raft log
+- Snapshots with log compaction, and `InstallSnapshot` catch-up streamed in 1 MiB chunks with a SHA-256 checksum
+- Crash-safe atomic file writes; a node always restarts as a follower
+
+**Clients and operations**
+- Cluster-aware client with leader discovery, redirects and bounded retries
+- Request IDs that make retried writes take effect at most once, across restarts and snapshots
+- Separate client, Raft and admin listeners, mutual TLS between peers and an admin bearer token
+- Prometheus metrics and structured `log/slog` logs
+
+**Testing**
+- Race-tested unit and in-process cluster tests, run in CI on every pull request and push to `main`
+- Crash injection at every snapshot write, and SIGKILL tests on a real cluster
+- Fuzzing of the Raft log, membership and WAL formats
+- A Porcupine linearizability check under leader kills, pauses and network partitions
 - Reproducible Go benchmarks
 
 ## Architecture
@@ -30,12 +39,14 @@ The repository runs as a real three-node local cluster and continues accepting w
 ```mermaid
 flowchart TD
     CLI[ArbiterDB CLI] --> CC[Cluster-aware client]
+    CLI -->|admin: add / promote / remove| L
     CC -->|PUT / GET / DELETE| L[Raft leader]
     CC -->|initial request| F1[Raft follower]
     F1 -->|leader hint| CC
 
     L -->|AppendEntries| F1
     L -->|AppendEntries or InstallSnapshot| F2[Raft follower]
+    L -.->|AppendEntries, no vote| LR[Learner]
 
     L --> RL[Persistent Raft log]
     RL --> AP[Ordered apply worker]
@@ -44,11 +55,11 @@ flowchart TD
     KV --> SNAP[Snapshot store]
 ```
 
-Each local node currently exposes the client API and internal Raft service on one gRPC address. Node identity and peer addresses are configured independently in `config/node1.json`, `config/node2.json`, and `config/node3.json`.
+By default each node serves the client, Raft and admin APIs on one gRPC address; they can be split onto separate ports (see [Separate listeners, TLS and admin token](#separate-listeners-tls-and-admin-token)). The local cluster's nodes are configured in `config/node1.json`, `config/node2.json` and `config/node3.json`.
 
 ## Requirements
 
-- Go 1.25.6 or newer
+- Go 1.25.6 or newer to build and test; `make lint` and `make check` need Go 1.26 or newer, which Go downloads itself unless `GOTOOLCHAIN=local` is set
 - Linux, macOS, or another environment with POSIX-compatible shell scripts
 
 `protoc` is only needed when changing `api/kv.proto`; generated Go files are included.
@@ -87,9 +98,9 @@ Check election status:
 Write and read data:
 
 ```bash
-./bin/arbiterdb --nodes "$NODES" put name Karthik
-./bin/arbiterdb --nodes "$NODES" get name
-./bin/arbiterdb --nodes "$NODES" delete name
+./bin/arbiterdb --nodes "$NODES" put user alice
+./bin/arbiterdb --nodes "$NODES" get user
+./bin/arbiterdb --nodes "$NODES" delete user
 ```
 
 Commands are case-insensitive.
@@ -122,10 +133,11 @@ Delete all local cluster state:
    ./bin/arbiterdb --nodes "$NODES" put before-failure committed
    ```
 
-3. If the status output reports `node2` as leader, stop it:
+3. Stop the node that `status` reports as leader, for example `node2`:
 
    ```bash
-   kill "$(cat logs/node2.pid)"
+   LEADER=node2
+   kill "$(cat logs/$LEADER.pid)"
    ```
 
 4. Wait briefly for election and check status again:
@@ -184,8 +196,6 @@ Followers reject client operations and return leader information. The cluster-aw
 
 A request ID is remembered for 100,000 Raft log entries after it is applied. The window is measured in log index rather than time, so every replica makes the same decision; a retry within the window has no second effect, and an ID reused after it is treated as a new request. A client command (key, value and request ID together) is limited to 1 MiB.
 
-**Upgrading from a version without the window:** older snapshots stored request IDs without the index at which they were applied. A node restored from such a snapshot dates those IDs at the snapshot index, while a node rebuilt from its WAL keeps the original index, and later snapshots preserve both dates. Do not reuse a request ID applied before the upgrade until the log is more than 100,000 entries past the newest snapshot written by the old version.
-
 `GET` is linearizable. The leader records its commit index, confirms it is still leader with a round of heartbeats acknowledged by a majority, waits until that index is applied, and then reads. A leader that has not yet committed an entry from its own term answers `Unavailable` until its start-of-term no-op commits; a deposed leader answers with a not-leader redirect.
 
 Elections use PreVote: a node first asks whether it could win without raising its term, so a node returning from a partition cannot force a healthy leader to step down. With CheckQuorum, a leader that has not heard from a majority within an election timeout steps down.
@@ -209,6 +219,8 @@ Run every pre-commit gate (gofmt check, vet, staticcheck, race tests):
 ```bash
 make check
 ```
+
+CI runs `make check` on every push to `main` and every pull request, and the linearizability check below nightly.
 
 Important cluster scenarios covered by the test suite include:
 
@@ -305,7 +317,22 @@ The suite measures:
 - duplicate-request handling;
 - three-node Raft replication, commit, and application using in-memory transport and Raft storage.
 
-The in-memory Raft benchmark intentionally excludes gRPC and disk latency. The durable state-machine benchmark includes disk synchronization. Keep those scopes separate when interpreting or publishing results.
+The in-memory Raft benchmark intentionally excludes gRPC and disk latency. The durable benchmarks include `fsync`, so run them on a real disk: on many Linux systems `/tmp` is a RAM disk where `fsync` costs nothing, which makes them look 20 to 400 times faster. Point Go at a disk-backed directory with `TMPDIR`:
+
+```bash
+TMPDIR=$HOME/.cache ./scripts/run_benchmarks.sh
+```
+
+Sample results (AMD Ryzen 7 5800H, NVMe SSD with btrfs, Go 1.27):
+
+| Benchmark | Time per operation |
+|---|---|
+| KV store `Put` / `Get` | 20 ns / 12 ns |
+| Snapshot of 10,000 keys: create / restore | 3.3 ms / 2.6 ms |
+| Durable state-machine apply (WAL write + `fsync`) | 0.85 ms |
+| Durable single-node proposal (Raft log + WAL `fsync`) | 1.7 ms |
+| Three-node replicated proposal (in memory) | 0.24 ms |
+| Duplicate request skipped | 9 ns |
 
 ## Build and development commands
 
@@ -362,15 +389,15 @@ Register it with the existing cluster:
 ./bin/arbiterdb --nodes localhost:8083 status
 ```
 
-Registration is a replicated command committed by the existing voter quorum, not a local peer-list mutation. Repeating the same ID/address is idempotent; conflicting IDs/addresses are rejected. Registration survives leader failover and is retained in snapshots. Success means registration has committed and applied, **not** that the learner has already caught up.
+What each command guarantees:
 
-`members` reports the first bootstrap node's atomic local view, which can lag the leader, without changing the client's cached leader. It includes `is_leader`, term, commit index, and each member's match index, replication lag, and readiness. Progress is explicitly **unknown** on followers and on leaders before a current-term acknowledgement; known progress is leader-local only. `ready` applies only to learners and requires a replication acknowledgement in the current term and a match index at least the current commit index. This is not a quorum-confirmed or linearizable observation.
+- **`add-learner`** commits the new member through Raft, so it survives leader failover and snapshots. Repeating it with the same ID and address is harmless; a conflicting ID or address is rejected. Success means the learner is registered, **not** that it has caught up.
+- **`members`** shows one node's local view: roles, term, commit index and, on the leader, each member's match index, lag and readiness. It can lag the leader and is not a linearizable read.
+- **`wait-learner`** waits until the learner has acknowledged everything committed when the wait started. `--timeout` (default 30s) bounds the whole command; the server caps one wait at 30s. A leader change ends the wait with `Aborted`: run it again.
+- **`promote-learner`** makes a caught-up learner a voter through a joint configuration, in which both the old and the new voter sets must agree. Repeating it is safe: a finished promotion is a no-op, and an interrupted one resumes.
+- **`remove-member`** removes a voter through a joint configuration, or drops a learner directly, and then removes it from every peer list. A leader that removes itself steps down and returns a not-leader error: run the command again and the new leader finishes it. The last voter cannot be removed.
 
-`wait-learner node4 --timeout 30s` routes initial follower redirects to the leader, captures a **fixed** commit-index target, and waits for a current-term acknowledgement at or beyond that target. It prints the learner ID, term, target index, and acknowledged match index. The positive `--timeout` sets the overall CLI deadline, including connection setup and initial redirects (default 30s, not the usual 3s). Once the leader starts the wait, it is bounded by the earlier of the remaining caller deadline and the server's independent 30s cap. Values above 30s are accepted but **do not extend the server wait cap** or restart an expired wait; values below 30s shorten the overall command deadline. Cancellation and expiry return `Canceled` and `DeadlineExceeded`. A leadership change during the wait returns `Aborted`; neither that response nor `Unavailable` is transparently retried, so a new invocation is an explicit new observation that may choose a different target. Missing members return `NotFound`, non-learners `FailedPrecondition`, and malformed IDs `InvalidArgument`.
-
-A successful wait is **not itself voter promotion**, proof of state-machine application, or permanent readiness: later writes may immediately put the learner behind again. `promote-learner node4 --timeout 30s` performs the voter change through a committed joint configuration, requiring majorities of both old and new voter sets for elections and commits. The learner must be caught up through the current committed prefix and acknowledge the joint configuration in the current leader term before the final stable configuration is proposed. Repeating promotion after it is already complete is idempotent; retrying while a matching joint transition is in progress resumes that transition. A leadership change aborts the current promotion attempt; rerun the command against the cluster to resume safely. Promotion does not add a node's process or data directory automatically. The original cluster scripts only manage node1–node3; stop node4 separately and retain its data directory for recovery.
-
-`remove-member node4 --timeout 30s` removes a voter through a joint configuration (old and new voter sets must both agree), then drops the node from every peer list; a learner is dropped directly. A leader removing itself steps down once the new voter set commits and the command returns a not-leader error: rerun it, and the new leader finishes the removal. The last voter cannot be removed. Stop the removed process afterwards; it can no longer win an election.
+Membership changes do not start or stop processes. The cluster scripts manage only node1 to node3, so stop node4 yourself, and stop any removed node after its removal.
 
 ## Separate listeners, TLS and admin token
 
@@ -389,6 +416,23 @@ By default a node serves client, Raft and admin RPCs on `address`. Optional fiel
   ]
 }
 ```
+
+To try TLS locally, create a CA and one certificate per node (in `bash`):
+
+```bash
+mkdir -p certs && cd certs
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 \
+  -subj "/CN=arbiterdb-ca" -keyout ca-key.pem -out ca.pem
+for node in node1 node2 node3; do
+  openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+    -subj "/CN=$node" -keyout "$node-key.pem" -out "$node.csr"
+  openssl x509 -req -in "$node.csr" -CA ca.pem -CAkey ca-key.pem -CAcreateserial -days 365 -out "$node.pem" \
+    -extfile <(printf 'subjectAltName=IP:127.0.0.1,DNS:localhost\nextendedKeyUsage=serverAuth,clientAuth\n')
+done
+cd ..
+```
+
+Each certificate is used both to serve and to dial, so it carries both `serverAuth` and `clientAuth`.
 
 - `raft_address`: peers replicate here. With `tls`, this port requires TLS 1.3 and a client certificate signed by `ca_file`; every node uses its certificate both to serve and to dial. Each certificate must name the host peers dial (for example an IP SAN of 127.0.0.1). `tls` requires a separate `raft_address`, because KV clients have no certificate.
 - `admin_address`: the admin service moves here. Not-leader redirects from it name the leader's admin address; KV redirects always name client addresses.
