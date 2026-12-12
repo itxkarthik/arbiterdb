@@ -338,4 +338,11 @@ func TestLoadMembershipRefusesAnEmptyObject(t *testing.T) {
 	if _, err := storage.LoadMembership(); err == nil || !strings.Contains(err.Error(), "no self_role or peers") {
 		t.Fatalf("LoadMembership({}) = %v, want the no-members error", err)
 	}
+
+	// The legacy peer list of a single-node cluster was saved as null.
+	mustDo(t, os.WriteFile(storage.membershipPath, []byte("null"), 0o644))
+	membership, err := storage.LoadMembership()
+	if err != nil || membership.SelfRole != MemberVoter || len(membership.Peers) != 0 {
+		t.Fatalf("LoadMembership(null) = %+v, %v, want a lone voter", membership, err)
+	}
 }

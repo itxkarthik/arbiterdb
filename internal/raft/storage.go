@@ -103,13 +103,15 @@ func (s *FileStorage) LoadMembership() (Membership, error) {
 	}
 	var membership Membership
 	if err := json.Unmarshal(data, &membership); err == nil {
-		// An object with neither field would read as a lone voter, which could
-		// elect itself; refuse it instead.
-		if membership.Peers == nil && membership.SelfRole == "" {
+		if membership.Peers != nil || membership.SelfRole != "" {
+			membership.SelfRole = normalizeMemberRole(membership.SelfRole)
+			return membership, nil
+		}
+		// An empty object would read as a lone voter, which could elect itself.
+		// A legacy single-node file is null and stays valid below.
+		if bytes.HasPrefix(bytes.TrimSpace(data), []byte("{")) {
 			return Membership{}, fmt.Errorf("membership file has no self_role or peers")
 		}
-		membership.SelfRole = normalizeMemberRole(membership.SelfRole)
-		return membership, nil
 	}
 
 	// Compatibility with the initial peer-directory array format.
