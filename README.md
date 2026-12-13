@@ -196,6 +196,8 @@ Followers reject client operations and return leader information. The cluster-aw
 
 A request ID is remembered for 100,000 Raft log entries after it is applied. The window is measured in log index rather than time, so every replica makes the same decision; a retry within the window has no second effect, and an ID reused after it is treated as a new request. A client command (key, value and request ID together) is limited to 1 MiB.
 
+**Upgrading data from before the window:** snapshots written before it stored request IDs without their applied index, so a replica restored from one dates those IDs at the snapshot index while a replica rebuilt from its WAL keeps the original index. Until the log is more than 100,000 entries past the newest such snapshot, do not reuse a request ID applied before the upgrade, or replicas may disagree about whether it is a duplicate.
+
 `GET` is linearizable. The leader records its commit index, confirms it is still leader with a round of heartbeats acknowledged by a majority, waits until that index is applied, and then reads. A leader that has not yet committed an entry from its own term answers `Unavailable` until its start-of-term no-op commits; a deposed leader answers with a not-leader redirect.
 
 Elections use PreVote: a node first asks whether it could win without raising its term, so a node returning from a partition cannot force a healthy leader to step down. With CheckQuorum, a leader that has not heard from a majority within an election timeout steps down.
