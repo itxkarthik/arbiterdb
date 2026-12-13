@@ -1,7 +1,7 @@
 # ArbiterDB
 
 [![CI](https://github.com/itxkarthik/arbiterdb/actions/workflows/ci.yml/badge.svg)](https://github.com/itxkarthik/arbiterdb/actions/workflows/ci.yml)
-[![Go version](https://img.shields.io/badge/go-1.25-00ADD8)](go.mod)
+[![Go version](https://img.shields.io/badge/go-1.26-00ADD8)](go.mod)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 ArbiterDB is a Raft-backed distributed key-value database written in Go. It is an educational systems project focused on the parts that make replicated storage difficult: leader election, majority commit, durable state, safe client retries, log compaction, snapshot recovery, and follower catch-up.
@@ -59,7 +59,7 @@ By default each node serves the client, Raft and admin APIs on one gRPC address;
 
 ## Requirements
 
-- Go 1.25.6 or newer to build and test; `make lint` and `make check` need Go 1.26 or newer, which Go downloads itself unless `GOTOOLCHAIN=local` is set
+- Go 1.26 or newer
 - Linux, macOS, or another environment with POSIX-compatible shell scripts
 
 `protoc` is only needed when changing `api/kv.proto`; generated Go files are included.
@@ -222,7 +222,7 @@ Run every pre-commit gate (gofmt check, vet, staticcheck, race tests):
 make check
 ```
 
-CI runs `make check` on every push to `main` and every pull request, and the linearizability check below nightly.
+CI runs `make check` and the linearizability check below on every push to `main` and every pull request, and the linearizability check again nightly.
 
 Important cluster scenarios covered by the test suite include:
 

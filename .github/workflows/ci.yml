@@ -21,13 +21,9 @@ jobs:
         with:
           go-version-file: go.mod
       - run: make check
-        env:
-          # The pinned staticcheck needs a newer Go than go.mod; let go fetch it.
-          GOTOOLCHAIN: auto
 
-  # The real-cluster fault-injection check is too slow for every push.
+  # Runs on every event too: nightly it repeats with new random faults.
   linearizability:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
