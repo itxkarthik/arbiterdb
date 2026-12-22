@@ -158,3 +158,53 @@ func TestRealClusterSplitsListenersAndAuthenticates(t *testing.T) {
 		t.Fatalf("leader changed from %s to %s after rejected intruder calls", leader, got)
 	}
 }
+
+// With client_tls, KV and admin calls work over TLS on the client port and a
+// plaintext client is refused (#40).
+func TestRealClusterServesClientsOverTLS(t *testing.T) {
+	const token = "s3cret-admin-token"
+	pki, _ := writeTestPKI(t)
+	raftAddresses := map[string]string{}
+	for _, id := range []string{"node1", "node2", "node3"} {
+		raftAddresses[id] = freeAddress(t)
+	}
+	cluster := newCustomProcessCluster(t, 0, nil, func(cfg *config.NodeConfig) {
+		cfg.RaftAddress, cfg.AdminToken = raftAddresses[cfg.NodeID], token
+		cfg.ClientTLS = &config.ClientTLSConfig{CertFile: pki.CertFile, KeyFile: pki.KeyFile}
+		for i := range cfg.Peers {
+			cfg.Peers[i].RaftAddress = raftAddresses[cfg.Peers[i].ID]
+		}
+	})
+	clientCredentials, err := transport.ClientTLS(pki.CAFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cluster.dialOptions = []grpc.DialOption{grpc.WithTransportCredentials(clientCredentials)}
+	cluster.startAll()
+	cluster.waitForLeader("")
+	cluster.put("over-tls", "value")
+	if got := cluster.get("over-tls"); got != "value" {
+		t.Fatalf("get = %q, want value", got)
+	}
+
+	admin, err := transport.NewClusterClient(cluster.addressList(), cluster.dialOptions...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+	members, err := admin.ListMembers(metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+token))
+	if err != nil || len(members.GetMembers()) != 2 {
+		t.Fatalf("admin call over TLS: members=%v error=%v", members, err)
+	}
+
+	plaintext, err := transport.NewGRPCClient(cluster.addresses["node1"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer plaintext.Close()
+	if _, err := plaintext.Status(ctx); status.Code(err) != codes.Unavailable {
+		t.Fatalf("plaintext call to a TLS port: error = %v, want Unavailable", err)
+	}
+}

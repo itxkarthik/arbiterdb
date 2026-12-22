@@ -49,6 +49,25 @@ func (c *ClusterClient) RemoveMember(ctx context.Context, id string) error {
 	})
 }
 
+// ChangeVoters routes a voter-set change through the leader. A replaced leader
+// steps down mid-way; the retry on the new leader finishes the change.
+func (c *ClusterClient) ChangeVoters(ctx context.Context, voters []string) error {
+	return c.executeTarget(ctx, func(ctx context.Context, target string, options ...grpc.CallOption) error {
+		admin, err := c.adminForAddress(target)
+		if err != nil {
+			return err
+		}
+		response, err := admin.ChangeVoters(ctx, &api.ChangeVotersRequest{Voters: voters}, options...)
+		if err != nil {
+			return err
+		}
+		if !response.GetSuccess() {
+			return status.Error(codes.Internal, "CHANGE-VOTERS operation failed")
+		}
+		return nil
+	})
+}
+
 // AddLearner asks the leader to add a non-voting member.
 func (c *ClusterClient) AddLearner(ctx context.Context, id, address string) error {
 	return c.executeTarget(ctx, func(ctx context.Context, target string, options ...grpc.CallOption) error {

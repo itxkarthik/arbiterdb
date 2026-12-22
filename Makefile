@@ -1,18 +1,30 @@
 GO ?= go
 STATICCHECK_VERSION ?= v0.8.2
 STATICCHECK = $(GO) run honnef.co/go/tools/cmd/staticcheck@$(STATICCHECK_VERSION)
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+LDFLAGS = -X main.version=$(VERSION)
+RELEASE_PLATFORMS = linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
 
 .DEFAULT_GOAL := help
 
-.PHONY: help build test race vet fmt fmt-check lint tidy check linearizability benchmark cluster stop-cluster reset-cluster clean
+.PHONY: help build release test race vet fmt fmt-check lint tidy check linearizability benchmark cluster stop-cluster reset-cluster clean
 
 help: ## Show available targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  %-14s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 build: ## Build the server and CLI into bin/
 	mkdir -p bin
-	$(GO) build -o bin/arbiterdb-server ./cmd/server
-	$(GO) build -o bin/arbiterdb ./cmd/client
+	$(GO) build -trimpath -ldflags "$(LDFLAGS)" -o bin/arbiterdb-server ./cmd/server
+	$(GO) build -trimpath -ldflags "$(LDFLAGS)" -o bin/arbiterdb ./cmd/client
+
+release: ## Cross-build release binaries and SHA256SUMS into dist/ (start from an empty dist/)
+	mkdir -p dist
+	for platform in $(RELEASE_PLATFORMS); do \
+		os=$${platform%/*}; arch=$${platform#*/}; \
+		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o dist/arbiterdb-server-$(VERSION)-$$os-$$arch ./cmd/server || exit 1; \
+		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o dist/arbiterdb-$(VERSION)-$$os-$$arch ./cmd/client || exit 1; \
+	done
+	cd dist && sha256sum arbiterdb*-$(VERSION)-* > SHA256SUMS
 
 test: ## Run unit, cluster, and integration tests
 	$(GO) test ./...

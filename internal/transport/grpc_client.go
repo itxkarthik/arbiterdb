@@ -15,12 +15,10 @@ type GRPCClient struct {
 	client api.KVServiceClient
 }
 
-// NewGRPCClient returns a client for the node at address.
-func NewGRPCClient(address string) (*GRPCClient, error) {
-	conn, err := grpc.NewClient(
-		address,
-		grpc.WithTransportCredentials(insecure.NewCredentials()),
-	)
+// NewGRPCClient returns a client for the node at address. It dials in
+// plaintext unless options set transport credentials.
+func NewGRPCClient(address string, options ...grpc.DialOption) (*GRPCClient, error) {
+	conn, err := grpc.NewClient(address, append([]grpc.DialOption{grpc.WithTransportCredentials(insecure.NewCredentials())}, options...)...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create gRPC client: %w", err)
 	}

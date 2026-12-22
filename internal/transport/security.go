@@ -43,13 +43,9 @@ func PeerTLS(certFile, keyFile, caFile string) (server, client credentials.Trans
 	if err != nil {
 		return nil, nil, fmt.Errorf("load peer certificate: %w", err)
 	}
-	caPEM, err := os.ReadFile(caFile)
+	pool, err := loadCAPool(caFile)
 	if err != nil {
-		return nil, nil, fmt.Errorf("read peer CA: %w", err)
-	}
-	pool := x509.NewCertPool()
-	if !pool.AppendCertsFromPEM(caPEM) {
-		return nil, nil, fmt.Errorf("peer CA %s holds no PEM certificates", caFile)
+		return nil, nil, err
 	}
 	server = credentials.NewTLS(&tls.Config{
 		Certificates: []tls.Certificate{certificate},
@@ -63,4 +59,36 @@ func PeerTLS(certFile, keyFile, caFile string) (server, client credentials.Trans
 		MinVersion:   tls.VersionTLS13,
 	})
 	return server, client, nil
+}
+
+// ServerTLS loads TLS 1.3 for the client and admin ports. Clients are not
+// asked for a certificate, so they only need the CA to verify the server.
+func ServerTLS(certFile, keyFile string) (credentials.TransportCredentials, error) {
+	certificate, err := tls.LoadX509KeyPair(certFile, keyFile)
+	if err != nil {
+		return nil, fmt.Errorf("load client TLS certificate: %w", err)
+	}
+	return credentials.NewTLS(&tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS13}), nil
+}
+
+// ClientTLS dials the client and admin ports over TLS 1.3, trusting only
+// servers whose certificate the CA in caFile signed.
+func ClientTLS(caFile string) (credentials.TransportCredentials, error) {
+	pool, err := loadCAPool(caFile)
+	if err != nil {
+		return nil, err
+	}
+	return credentials.NewTLS(&tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS13}), nil
+}
+
+func loadCAPool(caFile string) (*x509.CertPool, error) {
+	caPEM, err := os.ReadFile(caFile)
+	if err != nil {
+		return nil, fmt.Errorf("read CA: %w", err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(caPEM) {
+		return nil, fmt.Errorf("CA %s holds no PEM certificates", caFile)
+	}
+	return pool, nil
 }

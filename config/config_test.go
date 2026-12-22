@@ -39,6 +39,9 @@ func TestValidateListenersAndTLS(t *testing.T) {
 			c.Peers = []Peer{{ID: "node2", Address: ":4"}, {ID: "node2", Address: ":5"}}
 		}, `duplicate peer id "node2"`},
 		{"tls missing CA", func(c *NodeConfig) { c.RaftAddress, c.TLS = ":2", &TLSConfig{CertFile: "c", KeyFile: "k"} }, "ca_file"},
+		{"client tls", func(c *NodeConfig) { c.RaftAddress, c.ClientTLS = ":2", &ClientTLSConfig{CertFile: "c", KeyFile: "k"} }, ""},
+		{"client tls missing key", func(c *NodeConfig) { c.RaftAddress, c.ClientTLS = ":2", &ClientTLSConfig{CertFile: "c"} }, "key_file"},
+		{"client tls without raft port", func(c *NodeConfig) { c.ClientTLS = &ClientTLSConfig{CertFile: "c", KeyFile: "k"} }, "client_tls requires a separate raft_address"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			cfg := NodeConfig{NodeID: "node1", Address: ":1", DataDir: "data"}
