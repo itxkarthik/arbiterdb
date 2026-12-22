@@ -154,6 +154,40 @@ func (s *AdminGRPCServer) RemoveMember(ctx context.Context, req *api.RemoveMembe
 	}
 }
 
+// ChangeVoters moves the cluster to exactly the requested voter set.
+func (s *AdminGRPCServer) ChangeVoters(ctx context.Context, req *api.ChangeVotersRequest) (*api.ChangeVotersResponse, error) {
+	if req == nil || len(req.GetVoters()) == 0 {
+		return nil, status.Error(codes.InvalidArgument, "voter set cannot be empty")
+	}
+	if s.node == nil {
+		return nil, status.Error(codes.FailedPrecondition, "Raft node is not configured")
+	}
+	if err := s.node.ChangeVoters(ctx, req.GetVoters()); err != nil {
+		return nil, s.changeVotersStatus(ctx, err)
+	}
+	return &api.ChangeVotersResponse{Success: true}, nil
+}
+
+// changeVotersStatus maps a ChangeVoters error to a gRPC status. A node that
+// lost leadership mid-change answers not-leader, like a replaced leader does,
+// so the client finishes the change on the new leader: repeating it is safe.
+func (s *AdminGRPCServer) changeVotersStatus(ctx context.Context, err error) error {
+	switch {
+	case errors.Is(err, raft.ErrInvalidMember):
+		return status.Error(codes.InvalidArgument, err.Error())
+	case errors.Is(err, raft.ErrMemberNotFound):
+		return status.Error(codes.NotFound, err.Error())
+	case errors.Is(err, raft.ErrNotLearner):
+		return status.Error(codes.FailedPrecondition, err.Error())
+	case errors.Is(err, raft.ErrLeadershipLost) && s.node.State() != raft.StateLeader:
+		return s.proposalStatus(ctx, s.node.NotLeaderError())
+	case errors.Is(err, raft.ErrConfigurationInProgress), errors.Is(err, raft.ErrLeadershipLost):
+		return status.Error(codes.Aborted, err.Error())
+	default:
+		return s.proposalStatus(ctx, err)
+	}
+}
+
 // AddLearner adds a non-voting member.
 func (s *AdminGRPCServer) AddLearner(ctx context.Context, req *api.AddLearnerRequest) (*api.AddLearnerResponse, error) {
 	if req == nil {

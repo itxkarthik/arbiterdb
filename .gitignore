@@ -1,4 +1,5 @@
 data/
 logs/
 bin/
+dist/
 certs/

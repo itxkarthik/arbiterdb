@@ -31,15 +31,18 @@ type ClusterClient struct {
 	leaderAddress string
 	connections   map[string]*grpc.ClientConn
 	clients       map[string]api.KVServiceClient
+	dialOptions   []grpc.DialOption
 }
 
 // NewClusterClient returns a client that tries addresses to find the leader.
-func NewClusterClient(addresses []string) (*ClusterClient, error) {
+// It dials in plaintext unless options set transport credentials.
+func NewClusterClient(addresses []string, options ...grpc.DialOption) (*ClusterClient, error) {
 	if len(addresses) == 0 {
 		return nil, ErrNoClusterAddresses
 	}
 	return &ClusterClient{
 		addresses:   append([]string(nil), addresses...),
+		dialOptions: append([]grpc.DialOption{grpc.WithTransportCredentials(insecure.NewCredentials())}, options...),
 		connections: make(map[string]*grpc.ClientConn),
 		clients:     make(map[string]api.KVServiceClient),
 	}, nil
@@ -183,7 +186,7 @@ func (c *ClusterClient) clientFor(address string) (api.KVServiceClient, error) {
 	if client := c.clients[address]; client != nil {
 		return client, nil
 	}
-	connection, err := grpc.NewClient(address, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	connection, err := grpc.NewClient(address, c.dialOptions...)
 	if err != nil {
 		return nil, err
 	}

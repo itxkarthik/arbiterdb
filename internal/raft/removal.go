@@ -15,85 +15,43 @@ import (
 // once the Finalize entry commits and returns a not-leader error: retrying on
 // the new leader finishes the removal, because the member is a learner by then.
 func (n *Node) RemoveMember(ctx context.Context, id string) error {
-	if ctx == nil {
-		return fmt.Errorf("removal context is required")
-	}
 	if strings.TrimSpace(id) == "" || strings.ContainsAny(id, " \t\r\n") {
 		return fmt.Errorf("%w: ID must be nonempty and contain no whitespace", ErrInvalidMember)
 	}
-	ctx, cancel := context.WithTimeout(ctx, promotionTimeout)
-	defer cancel()
-	select {
-	case n.membershipGate <- struct{}{}:
-		defer func() { <-n.membershipGate }()
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-
-	n.mu.RLock()
-	if n.state != StateLeader {
-		err := &NotLeaderError{LeaderID: n.leaderID, LeaderAddress: n.leaderAddressLocked()}
+	return n.runMembershipChange(ctx, func(ctx context.Context) error {
+		n.mu.RLock()
+		if n.state != StateLeader {
+			err := &NotLeaderError{LeaderID: n.leaderID, LeaderAddress: n.leaderAddressLocked()}
+			n.mu.RUnlock()
+			return err
+		}
+		voters := slices.Clone(n.committedVoterConfiguration.OldVoters)
+		known := containsVoter(voters, id) || (id != n.id && n.peerAddresses[id] != "")
+		joint := n.voterConfiguration.Joint || n.committedVoterConfiguration.Joint
 		n.mu.RUnlock()
-		return err
-	}
-	term := n.currentTerm
-	active, committed := n.voterConfiguration.Clone(), n.committedVoterConfiguration.Clone()
-	known := containsVoter(committed.OldVoters, id) || (id != n.id && n.peerAddresses[id] != "")
-	var pendingFinal uint64
-	for _, entry := range n.log {
-		if entry.Index > active.Index && entry.Command.Type == CommandFinalizeConfiguration {
-			pendingFinal = entry.Index
-		}
-	}
-	n.mu.RUnlock()
 
-	// A joint configuration left by an earlier attempt to remove this same
-	// member (its Finalize timed out) is resumed; any other is refused.
-	switch {
-	case active.Joint:
-		remaining := slices.DeleteFunc(slices.Clone(active.OldVoters), func(voter string) bool { return voter == id })
-		if len(remaining) == len(active.OldVoters) || !sameVoterSet(active.NewVoters, remaining) {
-			return ErrConfigurationInProgress
+		if !known {
+			return fmt.Errorf("%w: %s", ErrMemberNotFound, id)
 		}
-		if pendingFinal > 0 {
-			n.signalReplicationAll()
-			if err := n.waitForCommittedEntry(ctx, pendingFinal, term); err != nil {
+		// The committed voter set still lists the member while a joint
+		// configuration removing it is in progress, so a retry resumes it.
+		if containsVoter(voters, id) {
+			remaining := slices.DeleteFunc(voters, func(voter string) bool { return voter == id })
+			if len(remaining) == 0 {
+				return fmt.Errorf("%w: cannot remove the last voter", ErrInvalidMember)
+			}
+			if err := n.moveVoters(ctx, remaining); err != nil {
 				return err
 			}
-		} else if err := n.proposeFinalConfiguration(ctx, active.NewVoters); err != nil {
-			return err
+		} else if joint {
+			// A member the joint configuration is adding would be skipped on apply.
+			return ErrConfigurationInProgress
 		}
-	case !known:
-		return fmt.Errorf("%w: %s", ErrMemberNotFound, id)
-	case containsVoter(committed.OldVoters, id):
-		newVoters := slices.DeleteFunc(slices.Clone(committed.OldVoters), func(voter string) bool { return voter == id })
-		if len(newVoters) == 0 {
-			return fmt.Errorf("%w: cannot remove the last voter", ErrInvalidMember)
-		}
-		joint, err := configurationCommand(CommandBeginJointConfiguration, VoterConfiguration{OldVoters: committed.OldVoters, NewVoters: newVoters, Joint: true})
-		if err != nil {
-			return err
-		}
-		if _, err := n.Propose(ctx, joint); err != nil {
-			return err
-		}
-		if err := n.proposeFinalConfiguration(ctx, newVoters); err != nil {
-			return err
-		}
-	}
-	// After removing itself this node is no longer leader, so this returns a
-	// not-leader error and the client finishes the removal on the new leader.
-	_, err := n.Propose(ctx, Command{Type: CommandRemoveMember, Key: id})
-	return err
-}
-
-func (n *Node) proposeFinalConfiguration(ctx context.Context, voters []string) error {
-	final, err := configurationCommand(CommandFinalizeConfiguration, VoterConfiguration{OldVoters: voters})
-	if err != nil {
+		// After removing itself this node is no longer leader, so this returns a
+		// not-leader error and the client finishes the removal on the new leader.
+		_, err := n.Propose(ctx, Command{Type: CommandRemoveMember, Key: id})
 		return err
-	}
-	_, err = n.Propose(ctx, final)
-	return err
+	})
 }
 
 // applyRemoveMemberLocked drops a member that is no longer a voter. It never

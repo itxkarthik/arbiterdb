@@ -240,6 +240,7 @@ const (
 	AdminService_WaitLearner_FullMethodName    = "/api.AdminService/WaitLearner"
 	AdminService_PromoteLearner_FullMethodName = "/api.AdminService/PromoteLearner"
 	AdminService_RemoveMember_FullMethodName   = "/api.AdminService/RemoveMember"
+	AdminService_ChangeVoters_FullMethodName   = "/api.AdminService/ChangeVoters"
 )
 
 // AdminServiceClient is the client API for AdminService service.
@@ -254,6 +255,9 @@ type AdminServiceClient interface {
 	PromoteLearner(ctx context.Context, in *PromoteLearnerRequest, opts ...grpc.CallOption) (*PromoteLearnerResponse, error)
 	// Removes a voter (through joint consensus) or a learner.
 	RemoveMember(ctx context.Context, in *RemoveMemberRequest, opts ...grpc.CallOption) (*RemoveMemberResponse, error)
+	// Moves to exactly the given voter set through one joint configuration and
+	// removes the voters that left. New voters must be caught-up learners.
+	ChangeVoters(ctx context.Context, in *ChangeVotersRequest, opts ...grpc.CallOption) (*ChangeVotersResponse, error)
 }
 
 type adminServiceClient struct {
@@ -314,6 +318,16 @@ func (c *adminServiceClient) RemoveMember(ctx context.Context, in *RemoveMemberR
 	return out, nil
 }
 
+func (c *adminServiceClient) ChangeVoters(ctx context.Context, in *ChangeVotersRequest, opts ...grpc.CallOption) (*ChangeVotersResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ChangeVotersResponse)
+	err := c.cc.Invoke(ctx, AdminService_ChangeVoters_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // AdminServiceServer is the server API for AdminService service.
 // All implementations must embed UnimplementedAdminServiceServer
 // for forward compatibility.
@@ -326,6 +340,9 @@ type AdminServiceServer interface {
 	PromoteLearner(context.Context, *PromoteLearnerRequest) (*PromoteLearnerResponse, error)
 	// Removes a voter (through joint consensus) or a learner.
 	RemoveMember(context.Context, *RemoveMemberRequest) (*RemoveMemberResponse, error)
+	// Moves to exactly the given voter set through one joint configuration and
+	// removes the voters that left. New voters must be caught-up learners.
+	ChangeVoters(context.Context, *ChangeVotersRequest) (*ChangeVotersResponse, error)
 	mustEmbedUnimplementedAdminServiceServer()
 }
 
@@ -350,6 +367,9 @@ func (UnimplementedAdminServiceServer) PromoteLearner(context.Context, *PromoteL
 }
 func (UnimplementedAdminServiceServer) RemoveMember(context.Context, *RemoveMemberRequest) (*RemoveMemberResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method RemoveMember not implemented")
+}
+func (UnimplementedAdminServiceServer) ChangeVoters(context.Context, *ChangeVotersRequest) (*ChangeVotersResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ChangeVoters not implemented")
 }
 func (UnimplementedAdminServiceServer) mustEmbedUnimplementedAdminServiceServer() {}
 func (UnimplementedAdminServiceServer) testEmbeddedByValue()                      {}
@@ -462,6 +482,24 @@ func _AdminService_RemoveMember_Handler(srv interface{}, ctx context.Context, de
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AdminService_ChangeVoters_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ChangeVotersRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).ChangeVoters(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_ChangeVoters_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).ChangeVoters(ctx, req.(*ChangeVotersRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // AdminService_ServiceDesc is the grpc.ServiceDesc for AdminService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -488,6 +526,10 @@ var AdminService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "RemoveMember",
 			Handler:    _AdminService_RemoveMember_Handler,
+		},
+		{
+			MethodName: "ChangeVoters",
+			Handler:    _AdminService_ChangeVoters_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

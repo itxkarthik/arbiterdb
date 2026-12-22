@@ -14,17 +14,17 @@ The repository runs as a real three-node local cluster and continues accepting w
 - Raft leader election with randomized timeouts, PreVote and CheckQuorum
 - Majority commit before a client sees success
 - Linearizable reads through ReadIndex
-- Runtime membership: add learners, promote them to voters and remove members through joint consensus
+- Runtime membership through joint consensus: add learners, promote or remove one member, or replace several voters in one change
 
 **Storage and recovery**
 - Persistent term, vote, applied index, snapshot boundary and an append-only Raft log
-- Snapshots with log compaction, and `InstallSnapshot` catch-up streamed in 1 MiB chunks with a SHA-256 checksum
+- Snapshots with log compaction, and `InstallSnapshot` catch-up streamed to disk in 1 MiB chunks with a SHA-256 checksum
 - Crash-safe atomic file writes; a node always restarts as a follower
 
 **Clients and operations**
 - Cluster-aware client with leader discovery, redirects and bounded retries
 - Request IDs that make retried writes take effect at most once, across restarts and snapshots
-- Separate client, Raft and admin listeners, mutual TLS between peers and an admin bearer token
+- Separate client, Raft and admin listeners, mutual TLS between peers, TLS for clients and an admin bearer token
 - Prometheus metrics and structured `log/slog` logs
 
 **Testing**
@@ -56,6 +56,21 @@ flowchart TD
 ```
 
 By default each node serves the client, Raft and admin APIs on one gRPC address; they can be split onto separate ports (see [Separate listeners, TLS and admin token](#separate-listeners-tls-and-admin-token)). The local cluster's nodes are configured in `config/node1.json`, `config/node2.json` and `config/node3.json`.
+
+## Install
+
+Each [release](https://github.com/itxkarthik/arbiterdb/releases) has prebuilt `arbiterdb-server` and `arbiterdb` (CLI) binaries for Linux and macOS on amd64 and arm64, and a `SHA256SUMS` file. For example, on Linux amd64:
+
+```bash
+version=v0.1.0 # pick a release
+base=https://github.com/itxkarthik/arbiterdb/releases/download/$version
+curl -fL -O "$base/arbiterdb-server-$version-linux-amd64" -O "$base/arbiterdb-$version-linux-amd64" -O "$base/SHA256SUMS"
+sha256sum --check --ignore-missing SHA256SUMS
+chmod +x arbiterdb-*-linux-amd64
+./arbiterdb-$version-linux-amd64 --version
+```
+
+Pushing a `v*` tag runs `make check` and then publishes a release built with `make release`. To build from source instead, see below.
 
 ## Requirements
 
@@ -341,6 +356,7 @@ Sample results (AMD Ryzen 7 5800H, NVMe SSD with btrfs, Go 1.27):
 ```bash
 make help           # list all targets
 make build          # build server and CLI
+make release        # cross-build release binaries and SHA256SUMS into dist/
 make test           # run unit and cluster tests
 make race           # run tests with race detection
 make vet            # run go vet
@@ -398,6 +414,7 @@ What each command guarantees:
 - **`wait-learner`** waits until the learner has acknowledged everything committed when the wait started. `--timeout` (default 30s) bounds the whole command; the server caps one wait at 30s. A leader change ends the wait with `Aborted`: run it again.
 - **`promote-learner`** makes a caught-up learner a voter through a joint configuration, in which both the old and the new voter sets must agree. Repeating it is safe: a finished promotion is a no-op, and an interrupted one resumes.
 - **`remove-member`** removes a voter through a joint configuration, or drops a learner directly, and then removes it from every peer list. A leader that removes itself steps down and returns a not-leader error: run the command again and the new leader finishes it. The last voter cannot be removed.
+- **`change-voters node1,node4,node5`** moves to exactly that voter set through one joint configuration, so the cluster never passes through intermediate voter sets. The voters that left, the leader included, are then removed from every peer list. Every new voter must be a caught-up learner. Repeating it is safe: an interrupted change resumes, and a replaced leader that steps down before the change finishes returns a not-leader error, which the CLI follows to the new leader. If a leader crashed during the change and the new leader compacted its log before the retry, a node that left can stay as a learner: list it with `members` and remove it with `remove-member`. `promote-learner` and `remove-member` are the one-member cases of this change.
 
 Membership changes do not start or stop processes. The cluster scripts manage only node1 to node3, so stop node4 yourself, and stop any removed node after its removal.
 
@@ -413,6 +430,7 @@ By default a node serves client, Raft and admin RPCs on `address`. Optional fiel
   "admin_address": "localhost:6080",
   "admin_token": "change-me",
   "tls": {"cert_file": "certs/node1.pem", "key_file": "certs/node1-key.pem", "ca_file": "certs/ca.pem"},
+  "client_tls": {"cert_file": "certs/node1.pem", "key_file": "certs/node1-key.pem"},
   "peers": [
     {"id": "node2", "address": "localhost:8081", "raft_address": "localhost:7081", "admin_address": "localhost:6081"}
   ]
@@ -434,11 +452,12 @@ done
 cd ..
 ```
 
-Each certificate is used both to serve and to dial, so it carries both `serverAuth` and `clientAuth`.
+Each certificate is used both to serve and to dial, so it carries both `serverAuth` and `clientAuth`. The same files can serve `client_tls`, and clients then pass `--ca-file certs/ca.pem`.
 
 - `raft_address`: peers replicate here. With `tls`, this port requires TLS 1.3 and a client certificate signed by `ca_file`; every node uses its certificate both to serve and to dial. Each certificate must name the host peers dial (for example an IP SAN of 127.0.0.1). `tls` requires a separate `raft_address`, because KV clients have no certificate.
 - `admin_address`: the admin service moves here. Not-leader redirects from it name the leader's admin address; KV redirects always name client addresses.
-- `admin_token`: every admin RPC must carry `authorization: Bearer <token>`, or it fails with `Unauthenticated`. Admin commands in the CLI send `--token`, which defaults to `$ARBITERDB_ADMIN_TOKEN`; KV commands never send it. The admin and client ports are plaintext, so keep the admin port on a trusted network.
+- `client_tls`: the client and admin ports serve TLS 1.3 with this certificate. Clients need no certificate of their own, only the CA: the CLI dials TLS when given `--ca-file` (default `$ARBITERDB_CA_FILE`), and a plaintext client is refused. `client_tls` also requires a separate `raft_address`, because peers do not dial the client port over TLS.
+- `admin_token`: every admin RPC must carry `authorization: Bearer <token>`, or it fails with `Unauthenticated`. Admin commands in the CLI send `--token`, which defaults to `$ARBITERDB_ADMIN_TOKEN`; KV commands never send it. Without `--ca-file` the CLI refuses to send the token, since it would cross the network in plaintext; pass `--allow-plaintext-token` to send it anyway on a trusted network. A node with `admin_token` but no `client_tls` logs a warning at startup.
 
 With split listeners, point admin commands at admin addresses (`--nodes localhost:6080,...`) and give `add-learner` the new node's Raft address. A learner added at runtime redirects clients to that Raft address until it appears with its client address in the other nodes' configs.
 
@@ -446,9 +465,8 @@ With split listeners, point admin commands at admin addresses (`--nodes localhos
 
 ArbiterDB is a systems-learning project, not a production database. Current limitations include:
 
-- voters change one at a time (promote a learner, remove a member); replacing several voters in one configuration change is not exposed;
-- a follower assembles a streamed snapshot in memory before installing it, and an interrupted transfer starts over (no compression or resume);
-- TLS covers only peer traffic; client and admin ports are plaintext, and the admin token is a single shared secret with no per-user authorization;
+- a follower writes a streamed snapshot to disk, but the in-memory state machine still restores from the whole snapshot at once, so a snapshot must fit in memory (capped at 2 GiB), and an interrupted transfer starts over (no compression or resume);
+- client TLS authenticates the server only; the admin token is a single shared secret with no per-user authorization;
 - no quotas or multi-tenancy;
 - no cross-file transactional storage layer for snapshot, log, and metadata updates.
 
@@ -456,9 +474,8 @@ Dynamic membership is represented by committed Raft configuration log entries. D
 
 ## Roadmap
 
-- General joint-consensus configuration replacement
-- TLS for client and admin ports
-- Release automation
+- Resumable, compressed snapshot transfers
+- Per-user admin authorization
 
 ## Repository layout
 

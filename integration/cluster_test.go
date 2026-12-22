@@ -18,6 +18,7 @@ import (
 	"github.com/itxkarthik/arbiterdb/config"
 	"github.com/itxkarthik/arbiterdb/internal/snapshot"
 	"github.com/itxkarthik/arbiterdb/internal/transport"
+	"google.golang.org/grpc"
 )
 
 var serverBinary string
@@ -58,6 +59,8 @@ type processCluster struct {
 	root      string
 	addresses map[string]string
 	configs   map[string]string
+	// dialOptions are used by status, put and get; empty means plaintext.
+	dialOptions []grpc.DialOption
 
 	mu        sync.Mutex
 	processes map[string]*nodeProcess
@@ -240,7 +243,7 @@ func (c *processCluster) addressList() []string {
 }
 
 func (c *processCluster) status(id string) (*api.StatusResponse, error) {
-	client, err := transport.NewGRPCClient(c.addresses[id])
+	client, err := transport.NewGRPCClient(c.addresses[id], c.dialOptions...)
 	if err != nil {
 		return nil, err
 	}
@@ -275,7 +278,7 @@ func (c *processCluster) waitForLeader(excluded string) string {
 
 func (c *processCluster) put(key, value string) {
 	c.t.Helper()
-	client, err := transport.NewClusterClient(c.addressList())
+	client, err := transport.NewClusterClient(c.addressList(), c.dialOptions...)
 	if err != nil {
 		c.t.Fatal(err)
 	}
@@ -290,7 +293,7 @@ func (c *processCluster) put(key, value string) {
 
 func (c *processCluster) get(key string) string {
 	c.t.Helper()
-	client, err := transport.NewClusterClient(c.addressList())
+	client, err := transport.NewClusterClient(c.addressList(), c.dialOptions...)
 	if err != nil {
 		c.t.Fatal(err)
 	}

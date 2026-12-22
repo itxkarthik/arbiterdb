@@ -15,8 +15,10 @@ type RaftGRPCServer struct {
 
 	node *raft.Node
 	// snapshotSlot admits one snapshot stream at a time, so open transfers
-	// cannot hold more than one snapshot's worth of memory.
+	// cannot hold more than one spool file.
 	snapshotSlot chan struct{}
+	// spoolDir holds incoming snapshot streams; empty means os.TempDir.
+	spoolDir string
 }
 
 // NewRaftGRPCServer returns a Raft server for node.

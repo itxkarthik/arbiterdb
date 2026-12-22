@@ -145,7 +145,11 @@ func TestRemoveMemberResumesAfterFinalizeTimeout(t *testing.T) {
 	cluster.SetOnline("node2", false)
 	short, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
-	if err := leader.proposeFinalConfiguration(short, []string{"node1", "node2"}); err == nil {
+	final, err := configurationCommand(CommandFinalizeConfiguration, VoterConfiguration{OldVoters: []string{"node1", "node2"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := leader.Propose(short, final); err == nil {
 		t.Fatal("test setup: Finalize committed without node2")
 	}
 	cluster.SetOnline("node2", true)

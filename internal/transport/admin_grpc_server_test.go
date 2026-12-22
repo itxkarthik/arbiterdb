@@ -2,6 +2,8 @@ package transport
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -116,5 +118,18 @@ func TestRaftCodecPreservesLearnerCommandAndRequestID(t *testing.T) {
 	decoded, err := protoLogEntryToRaft(raftLogEntryToProto(original))
 	if err != nil || decoded != original {
 		t.Fatalf("round trip %+v: %v", decoded, err)
+	}
+}
+
+// A node that loses leadership during CHANGE-VOTERS answers not-leader, so the
+// client retries on the new leader instead of stopping with Aborted (#42).
+func TestChangeVotersLeadershipLossRedirects(t *testing.T) {
+	server := NewAdminGRPCServer(newTestRaftNode(t, "node1", []string{"node2", "node3"}))
+	err := server.changeVotersStatus(t.Context(), fmt.Errorf("wait for node4: %w", raft.ErrLeadershipLost))
+	if status.Code(err) != codes.FailedPrecondition || !strings.Contains(err.Error(), "not the leader") {
+		t.Fatalf("leadership lost on a follower: %v, want a not-leader FailedPrecondition", err)
+	}
+	if err := server.changeVotersStatus(t.Context(), raft.ErrConfigurationInProgress); status.Code(err) != codes.Aborted {
+		t.Fatalf("another change in progress: %v, want Aborted", err)
 	}
 }

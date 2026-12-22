@@ -17,10 +17,13 @@ service AdminService {
     rpc AddLearner(AddLearnerRequest) returns (AddLearnerResponse);
     // Waits for current-term replication to a fixed commit-index target.
     rpc WaitLearner(WaitLearnerRequest) returns (WaitLearnerResponse);
-        // Promotes a caught-up learner through joint consensus.
-        rpc PromoteLearner(PromoteLearnerRequest) returns (PromoteLearnerResponse);
+    // Promotes a caught-up learner through joint consensus.
+    rpc PromoteLearner(PromoteLearnerRequest) returns (PromoteLearnerResponse);
     // Removes a voter (through joint consensus) or a learner.
     rpc RemoveMember(RemoveMemberRequest) returns (RemoveMemberResponse);
+    // Moves to exactly the given voter set through one joint configuration and
+    // removes the voters that left. New voters must be caught-up learners.
+    rpc ChangeVoters(ChangeVotersRequest) returns (ChangeVotersResponse);
 }
 
 service RaftService {
@@ -141,6 +144,14 @@ message RemoveMemberRequest {
 }
 
 message RemoveMemberResponse {
+    bool success = 1;
+}
+
+message ChangeVotersRequest {
+    repeated string voters = 1;
+}
+
+message ChangeVotersResponse {
     bool success = 1;
 }
 

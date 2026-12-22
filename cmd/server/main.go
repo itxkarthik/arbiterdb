@@ -30,9 +30,17 @@ import (
 	"google.golang.org/grpc"
 )
 
+// version is stamped by release builds with -ldflags "-X main.version=...".
+var version = "dev"
+
 func main() {
 	configPath := flag.String("config", "", "path to node configuration")
+	printVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
+	if *printVersion {
+		fmt.Println("arbiterdb-server", version)
+		return
+	}
 	if *configPath == "" {
 		log.Fatal("--config is required")
 	}
@@ -145,8 +153,15 @@ func run(cfg config.NodeConfig) error {
 
 	// Client, Raft and admin services each get their own server when their
 	// address is configured, and otherwise share the client server.
-	adminAuth := grpc.ChainUnaryInterceptor(transport.AdminTokenInterceptor(cfg.AdminToken))
-	clientServer := grpc.NewServer(grpc.MaxRecvMsgSize(transport.MaxRaftMessageBytes), adminAuth)
+	clientOptions := []grpc.ServerOption{grpc.ChainUnaryInterceptor(transport.AdminTokenInterceptor(cfg.AdminToken))}
+	if cfg.ClientTLS != nil {
+		credentials, err := transport.ServerTLS(cfg.ClientTLS.CertFile, cfg.ClientTLS.KeyFile)
+		if err != nil {
+			return err
+		}
+		clientOptions = append(clientOptions, grpc.Creds(credentials))
+	}
+	clientServer := grpc.NewServer(append(clientOptions, grpc.MaxRecvMsgSize(transport.MaxRaftMessageBytes))...)
 	api.RegisterKVServiceServer(clientServer, transport.NewGRPCServer(store, node))
 	type binding struct {
 		address string
@@ -159,10 +174,14 @@ func run(cfg config.NodeConfig) error {
 		bindings = append(bindings, binding{cfg.RaftAddress, raftServer})
 	}
 	if cfg.AdminAddress != "" {
-		adminServer = grpc.NewServer(adminAuth)
+		adminServer = grpc.NewServer(clientOptions...)
 		bindings = append(bindings, binding{cfg.AdminAddress, adminServer})
 	}
-	api.RegisterRaftServiceServer(raftServer, transport.NewRaftGRPCServer(node))
+	raftService := transport.NewRaftGRPCServer(node)
+	if err := raftService.SetSnapshotSpoolDir(filepath.Join(cfg.DataDir, "snapshot")); err != nil {
+		return err
+	}
+	api.RegisterRaftServiceServer(raftServer, raftService)
 	admin := transport.NewAdminGRPCServer(node)
 	admin.SetAdminAddresses(adminAddresses)
 	api.RegisterAdminServiceServer(adminServer, admin)
@@ -241,9 +260,11 @@ func run(cfg config.NodeConfig) error {
 	}
 	if cfg.AdminToken == "" {
 		serverLog.Warn("admin_unauthenticated", "detail", "set admin_token to require a bearer token")
+	} else if cfg.ClientTLS == nil {
+		serverLog.Warn("admin_token_plaintext", "detail", "set client_tls so the admin token is not sent in plaintext")
 	}
 	serverLog.Info("started", "address", cfg.Address, "raft_address", cmp.Or(cfg.RaftAddress, cfg.Address),
-		"admin_address", cmp.Or(cfg.AdminAddress, cfg.Address), "metrics_address", cfg.MetricsAddress, "peer_tls", cfg.TLS != nil)
+		"admin_address", cmp.Or(cfg.AdminAddress, cfg.Address), "metrics_address", cfg.MetricsAddress, "peer_tls", cfg.TLS != nil, "client_tls", cfg.ClientTLS != nil)
 	serving.Wait()
 	// Wait for Raft to stop writing before the deferred closes run.
 	nodeErr := <-runErr

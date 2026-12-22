@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"net"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -91,6 +93,65 @@ func TestLargeSnapshotStreamsInChunks(t *testing.T) {
 	}
 	if string(saved.Peers) != `["node1","node3"]` {
 		t.Fatalf("saved peer list = %q, want it carried through the stream", saved.Peers)
+	}
+}
+
+// A stream is written to a spool file, not memory, and the file is removed
+// whether the stream installs or fails; files left by a crash are removed at
+// startup (#41).
+func TestSnapshotStreamSpoolsToDiskAndCleansUp(t *testing.T) {
+	client, raftTransport, installed, _, raftServer := snapshotFollower(t)
+	dir := t.TempDir()
+	stale := filepath.Join(dir, "incoming-1.snapshot.partial")
+	if err := os.WriteFile(stale, []byte("left by a crash"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := raftServer.SetSnapshotSpoolDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	spoolFiles := func() []string {
+		files, err := filepath.Glob(filepath.Join(dir, snapshotSpoolPattern))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return files
+	}
+	if files := spoolFiles(); len(files) != 0 {
+		t.Fatalf("stale spool files survived startup: %v", files)
+	}
+
+	stream, err := client.InstallSnapshotStream(streamContext(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stream.Send(&api.InstallSnapshotChunk{Term: 1, LeaderId: "node1", LastIncludedIndex: 7, LastIncludedTerm: 1, Data: []byte("abc")}); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for len(spoolFiles()) != 1 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if files := spoolFiles(); len(files) != 1 {
+		t.Fatalf("spool files during a transfer = %v, want one", files)
+	}
+	if _, err := stream.CloseAndRecv(); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("cut-off stream: error = %v, want InvalidArgument", err)
+	}
+	if files := spoolFiles(); len(files) != 0 {
+		t.Fatalf("failed stream left spool files: %v", files)
+	}
+
+	data := bytes.Repeat([]byte("x"), 3*snapshotChunkBytes+5)
+	if _, err := raftTransport.InstallSnapshot(streamContext(t), "passthrough:///node2", raft.InstallSnapshotRequest{
+		Term: 1, LeaderID: "node1", LastIncludedIndex: 7, LastIncludedTerm: 1, Data: data,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if message := <-installed; !bytes.Equal(message.Data, data) {
+		t.Fatalf("installed %d bytes, want %d", len(message.Data), len(data))
+	}
+	if files := spoolFiles(); len(files) != 0 {
+		t.Fatalf("installed stream left spool files: %v", files)
 	}
 }
 

@@ -15,9 +15,13 @@ import (
 
 	"github.com/itxkarthik/arbiterdb/api"
 	"github.com/itxkarthik/arbiterdb/internal/transport"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
+
+// version is stamped by release builds with -ldflags "-X main.version=...".
+var version = "dev"
 
 func main() {
 	if err := run(os.Args[1:], os.Stdout); err != nil {
@@ -30,8 +34,15 @@ func run(cliArgs []string, stdout io.Writer) error {
 	flags := flag.NewFlagSet("client", flag.ContinueOnError)
 	nodesFlag := flags.String("nodes", "localhost:8080", "comma-separated node addresses (admin addresses for admin commands)")
 	tokenFlag := flags.String("token", os.Getenv("ARBITERDB_ADMIN_TOKEN"), "admin bearer token (default $ARBITERDB_ADMIN_TOKEN)")
+	caFlag := flags.String("ca-file", os.Getenv("ARBITERDB_CA_FILE"), "CA certificate that signed the nodes' client_tls certificates; dials TLS when set (default $ARBITERDB_CA_FILE)")
+	plaintextToken := flags.Bool("allow-plaintext-token", false, "send the admin token without TLS, for a trusted network")
+	printVersion := flags.Bool("version", false, "print the version and exit")
 	if err := flags.Parse(cliArgs); err != nil {
 		return err
+	}
+	if *printVersion {
+		fmt.Fprintln(stdout, "arbiterdb", version)
+		return nil
 	}
 
 	nodes, err := parseNodes(*nodesFlag)
@@ -45,23 +56,34 @@ func run(cliArgs []string, stdout io.Writer) error {
 
 	timeout := 3 * time.Second
 	var learnerID string
-	if strings.EqualFold(args[0], "WAIT-LEARNER") || strings.EqualFold(args[0], "PROMOTE-LEARNER") || strings.EqualFold(args[0], "REMOVE-MEMBER") {
+	if isMembershipCommand(args[0]) {
 		learnerID, timeout, err = parseLearnerCommand(args[1:], strings.ToUpper(args[0]))
 		if err != nil {
 			return err
 		}
 	}
+	var dialOptions []grpc.DialOption
+	if *caFlag != "" {
+		credentials, err := transport.ClientTLS(*caFlag)
+		if err != nil {
+			return err
+		}
+		dialOptions = append(dialOptions, grpc.WithTransportCredentials(credentials))
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	// The client port is plaintext, so KV calls must never carry the token.
+	// KV calls never carry the token: they need no admin rights.
 	if *tokenFlag != "" && isAdminCommand(args[0]) {
+		if *caFlag == "" && !*plaintextToken {
+			return fmt.Errorf("refusing to send the admin token without TLS: pass --ca-file, or --allow-plaintext-token on a trusted network")
+		}
 		ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+*tokenFlag)
 	}
 
 	if strings.EqualFold(args[0], "STATUS") {
-		return printStatus(ctx, stdout, nodes)
+		return printStatus(ctx, stdout, nodes, dialOptions)
 	}
-	client, err := transport.NewClusterClient(nodes)
+	client, err := transport.NewClusterClient(nodes, dialOptions...)
 	if err != nil {
 		return err
 	}
@@ -111,6 +133,8 @@ func execute(ctx context.Context, stdout io.Writer, client *transport.ClusterCli
 		err = client.PromoteLearner(ctx, learnerID)
 	case "REMOVE-MEMBER":
 		err = client.RemoveMember(ctx, learnerID)
+	case "CHANGE-VOTERS":
+		err = client.ChangeVoters(ctx, strings.Split(learnerID, ","))
 	default:
 		return fmt.Errorf("unknown command: %s", args[0])
 	}
@@ -149,10 +173,10 @@ func parseNodes(value string) ([]string, error) {
 	return nodes, nil
 }
 
-func printStatus(ctx context.Context, stdout io.Writer, nodes []string) error {
+func printStatus(ctx context.Context, stdout io.Writer, nodes []string, dialOptions []grpc.DialOption) error {
 	available := false
 	for _, node := range nodes {
-		client, err := transport.NewGRPCClient(node)
+		client, err := transport.NewGRPCClient(node, dialOptions...)
 		if err != nil {
 			fmt.Fprintf(stdout, "node=%s unavailable: %v\n", node, err)
 			continue
@@ -188,9 +212,13 @@ func printStatus(ctx context.Context, stdout io.Writer, nodes []string) error {
 
 func validateCommand(args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: client [--nodes address[,address...]] [--token admin-token] PUT key value | GET key | DELETE key | STATUS | MEMBERS | ADD-LEARNER nodeID address | WAIT-LEARNER nodeID [--timeout 30s] | PROMOTE-LEARNER nodeID [--timeout 30s] | REMOVE-MEMBER nodeID [--timeout 30s]")
+		return fmt.Errorf("usage: client [--nodes address[,address...]] [--token admin-token] [--ca-file ca.pem] [--allow-plaintext-token] PUT key value | GET key | DELETE key | STATUS | MEMBERS | ADD-LEARNER nodeID address | WAIT-LEARNER nodeID [--timeout 30s] | PROMOTE-LEARNER nodeID [--timeout 30s] | REMOVE-MEMBER nodeID [--timeout 30s] | CHANGE-VOTERS nodeID,nodeID,... [--timeout 30s]")
 	}
 
+	if isMembershipCommand(args[0]) {
+		_, _, err := parseLearnerCommand(args[1:], strings.ToUpper(args[0]))
+		return err
+	}
 	switch strings.ToUpper(args[0]) {
 	case "PUT":
 		if len(args) != 3 {
@@ -208,9 +236,6 @@ func validateCommand(args []string) error {
 		if len(args) != 1 {
 			return fmt.Errorf("usage: client %s", strings.ToUpper(args[0]))
 		}
-	case "WAIT-LEARNER", "PROMOTE-LEARNER", "REMOVE-MEMBER":
-		_, _, err := parseLearnerCommand(args[1:], strings.ToUpper(args[0]))
-		return err
 	case "ADD-LEARNER":
 		if len(args) != 3 {
 			return fmt.Errorf("usage: client ADD-LEARNER nodeID address")
@@ -253,7 +278,17 @@ func formatRPCError(err error) error {
 // isAdminCommand reports whether command is served by the admin service.
 func isAdminCommand(command string) bool {
 	switch strings.ToUpper(command) {
-	case "MEMBERS", "ADD-LEARNER", "WAIT-LEARNER", "PROMOTE-LEARNER", "REMOVE-MEMBER":
+	case "MEMBERS", "ADD-LEARNER", "WAIT-LEARNER", "PROMOTE-LEARNER", "REMOVE-MEMBER", "CHANGE-VOTERS":
+		return true
+	}
+	return false
+}
+
+// isMembershipCommand reports whether command takes a node ID (or, for
+// CHANGE-VOTERS, a comma-separated voter set) and a --timeout flag.
+func isMembershipCommand(command string) bool {
+	switch strings.ToUpper(command) {
+	case "WAIT-LEARNER", "PROMOTE-LEARNER", "REMOVE-MEMBER", "CHANGE-VOTERS":
 		return true
 	}
 	return false

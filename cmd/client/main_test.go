@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"io"
 	"net"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -65,7 +67,7 @@ func TestValidateLearnerCommands(t *testing.T) {
 func TestOnlyAdminCommandsCarryTheToken(t *testing.T) {
 	for command, admin := range map[string]bool{
 		"get": false, "PUT": false, "DELETE": false, "STATUS": false,
-		"members": true, "ADD-LEARNER": true, "WAIT-LEARNER": true, "PROMOTE-LEARNER": true, "remove-member": true,
+		"members": true, "ADD-LEARNER": true, "WAIT-LEARNER": true, "PROMOTE-LEARNER": true, "remove-member": true, "change-voters": true,
 	} {
 		if got := isAdminCommand(command); got != admin {
 			t.Errorf("isAdminCommand(%q) = %t, want %t", command, got, admin)
@@ -161,6 +163,31 @@ func (f *fakeNode) RemoveMember(ctx context.Context, _ *api.RemoveMemberRequest)
 	return &api.RemoveMemberResponse{Success: false}, nil // exercises the failure message
 }
 
+func (f *fakeNode) ChangeVoters(ctx context.Context, req *api.ChangeVotersRequest) (*api.ChangeVotersResponse, error) {
+	f.seen(ctx, "ChangeVoters")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.data["voters"] = strings.Join(req.GetVoters(), "+")
+	return &api.ChangeVotersResponse{Success: true}, nil
+}
+
+// Without TLS the admin token is sent only on request, and a CA file switches
+// the CLI to TLS (#40).
+func TestAdminTokenNeedsTLSOrOptIn(t *testing.T) {
+	_, address := startFakeNode(t)
+	err := run([]string{"--nodes", address, "--token", "secret", "MEMBERS"}, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "refusing to send the admin token without TLS") {
+		t.Fatalf("token over plaintext: error = %v, want a refusal", err)
+	}
+	if err := run([]string{"--nodes", address, "--token", "secret", "GET", "a"}, io.Discard); err != nil {
+		t.Fatalf("KV command with a token set: %v", err)
+	}
+	err = run([]string{"--nodes", address, "--ca-file", filepath.Join(t.TempDir(), "missing.pem"), "GET", "a"}, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "read CA") {
+		t.Fatalf("missing CA file: error = %v, want a read error", err)
+	}
+}
+
 // Each command prints what it did, and only admin commands send the token (#26).
 func TestRunCommandsAgainstANode(t *testing.T) {
 	node, address := startFakeNode(t)
@@ -182,12 +209,14 @@ func TestRunCommandsAgainstANode(t *testing.T) {
 		{[]string{"wait-learner", "node4"}, "id=node4 term=3 target_index=9 match_index=9\n", false},
 		{[]string{"PROMOTE-LEARNER", "node4"}, "PROMOTE-LEARNER operation succeeded\n", false},
 		{[]string{"REMOVE-MEMBER", "node4", "--timeout", "1s"}, "RPC failed: Internal: REMOVE-MEMBER operation failed", true},
+		{[]string{"change-voters", "node1,node4,node5"}, "CHANGE-VOTERS operation succeeded\n", false},
 		{[]string{"PUT", "a"}, "usage: client PUT key value", true},
 		{[]string{"FLY"}, "unknown command: FLY", true},
 		{nil, "usage: client", true},
+		{[]string{"--version"}, "arbiterdb dev\n", false},
 	} {
 		var out bytes.Buffer
-		err := run(append([]string{"--nodes", address, "--token", "secret"}, step.args...), &out)
+		err := run(append([]string{"--nodes", address, "--token", "secret", "--allow-plaintext-token"}, step.args...), &out)
 		if step.err {
 			if err == nil || !strings.Contains(err.Error(), step.want) {
 				t.Fatalf("%v: error = %v, want %q", step.args, err, step.want)
@@ -201,10 +230,13 @@ func TestRunCommandsAgainstANode(t *testing.T) {
 	for method, want := range map[string]string{
 		"Put": "", "Get": "", "Delete": "",
 		"ListMembers": "Bearer secret", "AddLearner": "Bearer secret", "WaitLearner": "Bearer secret",
-		"PromoteLearner": "Bearer secret", "RemoveMember": "Bearer secret",
+		"PromoteLearner": "Bearer secret", "RemoveMember": "Bearer secret", "ChangeVoters": "Bearer secret",
 	} {
 		if node.tokens[method] != want {
 			t.Errorf("%s carried authorization %q, want %q", method, node.tokens[method], want)
 		}
+	}
+	if got := node.data["voters"]; got != "node1+node4+node5" {
+		t.Errorf("CHANGE-VOTERS sent voters %q, want node1+node4+node5", got)
 	}
 }

@@ -26,6 +26,13 @@ type TLSConfig struct {
 	CAFile   string `json:"ca_file"`
 }
 
+// ClientTLSConfig holds the PEM certificate and key that the client and admin
+// listeners present. Clients need no certificate of their own.
+type ClientTLSConfig struct {
+	CertFile string `json:"cert_file"`
+	KeyFile  string `json:"key_file"`
+}
+
 // NodeConfig contains the runtime configuration for one ArbiterDB node.
 type NodeConfig struct {
 	NodeID         string `json:"node_id"`
@@ -36,6 +43,8 @@ type NodeConfig struct {
 	RaftAddress  string     `json:"raft_address,omitempty"`
 	AdminAddress string     `json:"admin_address,omitempty"`
 	TLS          *TLSConfig `json:"tls,omitempty"`
+	// ClientTLS serves the client and admin ports over TLS.
+	ClientTLS *ClientTLSConfig `json:"client_tls,omitempty"`
 	// AdminToken, when set, is required as "authorization: Bearer <token>"
 	// on every admin RPC.
 	AdminToken        string `json:"admin_token,omitempty"`
@@ -105,17 +114,24 @@ func (c NodeConfig) validateListeners() error {
 }
 
 func (c NodeConfig) validateTLS() error {
-	if c.TLS != nil {
-		if c.TLS.CertFile == "" || c.TLS.KeyFile == "" || c.TLS.CAFile == "" {
-			return fmt.Errorf("tls needs cert_file, key_file and ca_file")
+	if c.TLS != nil && (c.TLS.CertFile == "" || c.TLS.KeyFile == "" || c.TLS.CAFile == "") {
+		return fmt.Errorf("tls needs cert_file, key_file and ca_file")
+	}
+	if c.ClientTLS != nil && (c.ClientTLS.CertFile == "" || c.ClientTLS.KeyFile == "") {
+		return fmt.Errorf("client_tls needs cert_file and key_file")
+	}
+	// Peer TLS demands client certificates, which KV clients do not have, and
+	// client TLS would make peers dial Raft through a TLS client port.
+	for _, field := range []string{"tls", "client_tls"} {
+		if (field == "tls" && c.TLS == nil) || (field == "client_tls" && c.ClientTLS == nil) {
+			continue
 		}
-		// Peer TLS demands client certificates, which KV clients do not have.
 		if c.RaftAddress == "" {
-			return fmt.Errorf("tls requires a separate raft_address")
+			return fmt.Errorf("%s requires a separate raft_address", field)
 		}
 		for _, peer := range c.Peers {
 			if peer.RaftAddress == "" {
-				return fmt.Errorf("tls requires raft_address for peer %q", peer.ID)
+				return fmt.Errorf("%s requires raft_address for peer %q", field, peer.ID)
 			}
 		}
 	}
